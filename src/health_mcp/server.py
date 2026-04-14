@@ -1,0 +1,289 @@
+"""MCP server entry point for health-mcp.
+
+Registers all tools and resources with FastMCP, then starts the stdio
+transport that Claude Desktop connects to.
+
+IMPORTANT — stdio transport rule
+---------------------------------
+Never write to stdout in this process. Stdout is the JSON-RPC channel.
+All logging goes to stderr via the standard ``logging`` module.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import sys
+
+from mcp.server.fastmcp import FastMCP
+
+from health_mcp.db import get_connection, get_current_targets, get_today_totals, init_db, rows_to_dicts
+from health_mcp.seeds import run_seeds
+from health_mcp.tools.foods_db import add_food_to_db, search_foods
+from health_mcp.tools.log_food import log_food, log_known_food
+from health_mcp.tools.loseit import import_loseit_csv
+from health_mcp.tools.query import recent_meals, today_summary, weekly_rollup
+from health_mcp.tools.targets import get_targets, update_targets
+
+# ---------------------------------------------------------------------------
+# Logging — write to stderr so stdout stays clean for JSON-RPC
+# ---------------------------------------------------------------------------
+
+logging.basicConfig(
+    stream=sys.stderr,
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+)
+logger = logging.getLogger("health_mcp")
+
+# ---------------------------------------------------------------------------
+# FastMCP server instance
+# ---------------------------------------------------------------------------
+
+mcp = FastMCP(
+    "health-mcp",
+    instructions=(
+        "Personal health and macro tracking server for Avneet. "
+        "Use the tools here to log food, query daily macros, manage the known-foods "
+        "database, update targets, and import Lose It CSV exports. "
+        "This server pairs with the Hevy MCP server for cross-domain health + workout queries."
+    ),
+)
+
+# ---------------------------------------------------------------------------
+# Database bootstrap — run once at import time
+# ---------------------------------------------------------------------------
+
+def _bootstrap() -> None:
+    """Initialise the database schema and run seeds on first launch."""
+    try:
+        conn = get_connection()
+        init_db(conn)
+        run_seeds(conn)
+        logger.info("Database ready.")
+    except Exception as exc:
+        logger.error("Database bootstrap failed: %s", exc)
+
+
+_bootstrap()
+
+# ---------------------------------------------------------------------------
+# Tools — food logging
+# ---------------------------------------------------------------------------
+
+
+@mcp.tool()
+def log_food_entry(
+    description: str,
+    servings: float = 1.0,
+    meal_type: str | None = None,
+) -> str:
+    """Log a food by free-text description.
+
+    Tries a fuzzy match against the known-foods database first. If exactly
+    one match is found, it is logged immediately. If multiple matches are
+    found the options are listed. If no match is found, instructions are
+    returned for adding the food manually or searching USDA (Phase 1B).
+
+    Args:
+        description: Free-text food name, e.g. "honey chipotle burrito".
+        servings: Number of servings eaten. Defaults to 1.
+        meal_type: Optional — "breakfast", "lunch", "dinner", "snack".
+    """
+    return log_food(description, servings=servings, meal_type=meal_type)
+
+
+@mcp.tool()
+def log_known_food_entry(
+    food_name: str,
+    servings: float = 1.0,
+    meal_type: str | None = None,
+) -> str:
+    """Log a food by exact name match (fast path for staples).
+
+    Use this for known meal-prep items — it skips fuzzy matching and fails
+    loudly if the name is not in the database.
+
+    Args:
+        food_name: Exact food name as stored in the database (case-insensitive).
+        servings: Number of servings eaten. Defaults to 1.
+        meal_type: Optional — "breakfast", "lunch", "dinner", "snack".
+    """
+    return log_known_food(food_name, servings=servings, meal_type=meal_type)
+
+
+# ---------------------------------------------------------------------------
+# Tools — querying
+# ---------------------------------------------------------------------------
+
+
+@mcp.tool()
+def get_today_summary() -> str:
+    """Return today's macro totals vs current targets.
+
+    Shows calories, protein, fat, and carbs with the delta and percentage
+    of each daily target.
+    """
+    return today_summary()
+
+
+@mcp.tool()
+def get_weekly_rollup(days: int = 7) -> str:
+    """Return a per-day macro breakdown for the past N days.
+
+    Includes daily totals, averages, and target hit rate for calories and
+    protein.
+
+    Args:
+        days: Number of days to look back. Defaults to 7.
+    """
+    return weekly_rollup(days=days)
+
+
+@mcp.tool()
+def get_recent_meals(days: int = 3) -> str:
+    """Return the meal log for the past N days.
+
+    Args:
+        days: Number of days of history to show. Defaults to 3.
+    """
+    return recent_meals(days=days)
+
+
+# ---------------------------------------------------------------------------
+# Tools — foods database management
+# ---------------------------------------------------------------------------
+
+
+@mcp.tool()
+def add_food(
+    name: str,
+    kcal: float,
+    protein: float,
+    fat: float | None = None,
+    carbs: float | None = None,
+    serving_unit: str = "serving",
+    notes: str | None = None,
+) -> str:
+    """Add a new food to the known-foods database.
+
+    Args:
+        name: Display name (must be unique).
+        kcal: Calories per serving.
+        protein: Grams of protein per serving.
+        fat: Grams of fat per serving (optional).
+        carbs: Grams of carbohydrates per serving (optional).
+        serving_unit: Unit for one serving, e.g. "burrito", "cup". Defaults to "serving".
+        notes: Free-text notes (restaurant, brand, caveats).
+    """
+    return add_food_to_db(name, kcal, protein, fat=fat, carbs=carbs, serving_unit=serving_unit, notes=notes)
+
+
+@mcp.tool()
+def search_foods_db(query: str) -> str:
+    """Fuzzy search the known-foods database by name.
+
+    Args:
+        query: Partial food name (case-insensitive substring match).
+    """
+    return search_foods(query)
+
+
+# ---------------------------------------------------------------------------
+# Tools — targets
+# ---------------------------------------------------------------------------
+
+
+@mcp.tool()
+def set_targets(
+    kcal: float | None = None,
+    protein: float | None = None,
+    fat: float | None = None,
+    carbs: float | None = None,
+    water_gallons: float | None = None,
+) -> str:
+    """Update daily macro targets, effective from today.
+
+    A new versioned row is inserted — previous targets are preserved in
+    history. Omit any field to keep the current value.
+
+    Args:
+        kcal: Daily calorie hard cap.
+        protein: Daily protein minimum in grams.
+        fat: Daily fat target in grams (optional).
+        carbs: Daily carbs target in grams (optional).
+        water_gallons: Daily water target in gallons.
+    """
+    return update_targets(kcal=kcal, protein=protein, fat=fat, carbs=carbs, water_gallons=water_gallons)
+
+
+@mcp.tool()
+def show_targets() -> str:
+    """Return the current effective daily macro targets."""
+    return get_targets()
+
+
+# ---------------------------------------------------------------------------
+# Tools — Lose It import
+# ---------------------------------------------------------------------------
+
+
+@mcp.tool()
+def import_loseit(file_path: str) -> str:
+    """Import a Lose It Premium weekly CSV export.
+
+    Parses the CSV, adds any new foods to the database, and creates meal log
+    entries for each food row. Exercise rows are skipped.
+
+    See docs/loseit_import.md for how to export your data from Lose It.
+
+    Args:
+        file_path: Absolute path to the Lose It .csv export file.
+    """
+    return import_loseit_csv(file_path)
+
+
+# ---------------------------------------------------------------------------
+# Resources — read-only context for Claude
+# ---------------------------------------------------------------------------
+
+
+@mcp.resource("health://targets/current")
+def resource_targets() -> str:
+    """Current daily macro targets as JSON."""
+    conn = get_connection()
+    init_db(conn)
+    targets = get_current_targets(conn)
+    return json.dumps(targets, indent=2) if targets else json.dumps({"error": "No targets configured"})
+
+
+@mcp.resource("health://today")
+def resource_today() -> str:
+    """Today's running macro totals as JSON."""
+    conn = get_connection()
+    init_db(conn)
+    return json.dumps(get_today_totals(conn), indent=2)
+
+
+@mcp.resource("health://staples")
+def resource_staples() -> str:
+    """List of seeded baseline foods with macros as JSON."""
+    conn = get_connection()
+    init_db(conn)
+    rows = conn.execute("SELECT * FROM foods WHERE source = 'seed' ORDER BY name").fetchall()
+    return json.dumps(rows_to_dicts(rows), indent=2)
+
+
+# ---------------------------------------------------------------------------
+# Entry point
+# ---------------------------------------------------------------------------
+
+
+def main() -> None:
+    """Start the MCP server using the stdio transport."""
+    logger.info("Starting health-mcp server (stdio transport).")
+    mcp.run(transport="stdio")
+
+
+if __name__ == "__main__":
+    main()
