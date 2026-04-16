@@ -40,43 +40,44 @@ services:
   trader:
     build:
       context: ../trader
+      dockerfile: Dockerfile
     container_name: trader
     restart: always
-    init: true   # tini as PID 1 — supercronic must not be PID 1 or it crashes reaping zombies
     volumes:
       - "C:/Users/Avneet/Documents/Trading Helper:/data"
     environment:
       - TZ=America/New_York
-      - TRADER_DB_PATH=/data/trader.db
       - ALPACA_ENV_PATH=/data/alpaca.env
-    healthcheck:
-      # python:slim has no pgrep; scan /proc/<pid>/cmdline directly.
-      test: ["CMD-SHELL", "python3 -c \"import glob; [open(f).read() for f in glob.glob('/proc/*/cmdline') if b'supercronic' in open(f,'rb').read()] or exit(1)\""]
-      interval: 60s
-      timeout: 5s
-      retries: 3
-      start_period: 15s
+      - TRADER_DB_PATH=/data/trader.db
+      - REPORTS_DIR=/data/daily_reports
 
   dashboard:
     build:
       context: ../health-dashboard
+      dockerfile: Dockerfile
     container_name: dashboard
     restart: always
-    init: true   # tini as PID 1 — supercronic must not be PID 1 or it crashes reaping zombies
     volumes:
-      - "C:/Users/Avneet/Documents/Health Helper:/health-data:ro"
-      - "C:/Users/Avneet/Documents/Trading Helper:/trader-data:ro"
-      - "C:/Users/Avneet/Documents/Health Helper/dashboard:/output"
+      - "C:/Users/Avneet/Documents/Health Helper:/health-data"
+      - "C:/Users/Avneet/Documents/Trading Helper:/trading-data"
+      - "C:/Users/Avneet/Documents/Projects/health-dashboard/output:/output"
     environment:
-      - HEALTH_DB_PATH=/health-data/health.db
-      - TRADER_DB_PATH=/trader-data/trader.db
-      - REPORTS_DIR=/trader-data/daily_reports
       - HEVY_API_KEY=${HEVY_API_KEY}
+      - HEALTH_DB_PATH=/health-data/health.db
+      - TRADER_DB_PATH=/trading-data/trader.db
+      - REPORTS_DIR=/trading-data/daily_reports
       - OUTPUT_PATH=/output/dashboard.html
+
+  dashboard-web:
+    image: nginx:alpine
+    container_name: dashboard-web
+    restart: always
+    ports:
+      - "8080:80"    # all interfaces — accessible via Tailscale (100.126.132.38:8080)
+    volumes:
+      - "C:/Users/Avneet/Documents/Projects/health-dashboard/output:/usr/share/nginx/html:ro"
     healthcheck:
-      # python:slim has no pgrep; scan /proc/<pid>/cmdline directly.
-      test: ["CMD-SHELL", "python3 -c \"import glob; [open(f).read() for f in glob.glob('/proc/*/cmdline') if b'supercronic' in open(f,'rb').read()] or exit(1)\""]
-      interval: 60s
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost/dashboard.html"]
+      interval: 30s
       timeout: 5s
       retries: 3
-      start_period: 15s
