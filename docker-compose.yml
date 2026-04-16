@@ -61,6 +61,7 @@ services:
       dockerfile: Dockerfile
     container_name: trader
     restart: always
+    init: true
     volumes:
       - "C:/Users/Avneet/Documents/Trading Helper:/data"
     environment:
@@ -75,6 +76,7 @@ services:
       dockerfile: Dockerfile
     container_name: dashboard
     restart: always
+    init: true
     volumes:
       - "C:/Users/Avneet/Documents/Health Helper:/health-data"
       - "C:/Users/Avneet/Documents/Trading Helper:/trading-data"
