@@ -42,6 +42,7 @@ services:
       context: ../trader
     container_name: trader
     restart: always
+    init: true   # tini as PID 1 — supercronic must not be PID 1 or it crashes reaping zombies
     volumes:
       - "C:/Users/Avneet/Documents/Trading Helper:/data"
     environment:
@@ -60,6 +61,7 @@ services:
       context: ../health-dashboard
     container_name: dashboard
     restart: always
+    init: true   # tini as PID 1 — supercronic must not be PID 1 or it crashes reaping zombies
     volumes:
       - "C:/Users/Avneet/Documents/Health Helper:/health-data:ro"
       - "C:/Users/Avneet/Documents/Trading Helper:/trader-data:ro"
