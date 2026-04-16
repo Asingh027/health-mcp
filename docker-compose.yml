@@ -37,6 +37,24 @@ services:
       retries: 3
       start_period: 15s
 
+  alpaca-mcp:
+    build: ./alpaca-mcp-docker
+    container_name: alpaca-mcp
+    restart: always
+    ports:
+      - "127.0.0.1:8003:8003"   # localhost-only — not exposed to LAN
+    environment:
+      - ALPACA_API_KEY=${ALPACA_API_KEY}
+      - ALPACA_SECRET_KEY=${ALPACA_SECRET_KEY}
+      - ALPACA_PAPER_TRADE=true
+    healthcheck:
+      # python:3.11-slim has no curl; TCP connect verifies the SSE server is up.
+      test: ["CMD-SHELL", "python3 -c \"import socket; s=socket.socket(); s.settimeout(2); s.connect(('127.0.0.1',8003)); s.close()\""]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
   trader:
     build:
       context: ../trader

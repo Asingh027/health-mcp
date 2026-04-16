@@ -99,6 +99,9 @@ with the SSE URL format:
     },
     "hevy-mcp": {
       "url": "http://127.0.0.1:8002/sse"
+    },
+    "alpaca-mcp": {
+      "url": "http://127.0.0.1:8003/sse"
     }
   }
 }
