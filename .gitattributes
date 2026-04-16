@@ -1,0 +1,6 @@
+# Ensure shell scripts always have Unix line endings in the repo and checkouts.
+# Docker containers require LF — CRLF in .sh breaks the shebang line.
+*.sh text eol=lf
+
+# Dockerfiles don't care about line endings but keep them consistent
+Dockerfile text eol=lf
