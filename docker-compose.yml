@@ -36,3 +36,43 @@ services:
       timeout: 5s
       retries: 3
       start_period: 15s
+
+  trader:
+    build:
+      context: ../trader
+    container_name: trader
+    restart: always
+    volumes:
+      - "C:/Users/Avneet/Documents/Trading Helper:/data"
+    environment:
+      - TZ=America/New_York
+      - TRADER_DB_PATH=/data/trader.db
+      - ALPACA_ENV_PATH=/data/alpaca.env
+    healthcheck:
+      test: ["CMD-SHELL", "pgrep supercronic > /dev/null"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  dashboard:
+    build:
+      context: ../health-dashboard
+    container_name: dashboard
+    restart: always
+    volumes:
+      - "C:/Users/Avneet/Documents/Health Helper:/health-data:ro"
+      - "C:/Users/Avneet/Documents/Trading Helper:/trader-data:ro"
+      - "C:/Users/Avneet/Documents/Health Helper/dashboard:/output"
+    environment:
+      - HEALTH_DB_PATH=/health-data/health.db
+      - TRADER_DB_PATH=/trader-data/trader.db
+      - REPORTS_DIR=/trader-data/daily_reports
+      - HEVY_API_KEY=${HEVY_API_KEY}
+      - OUTPUT_PATH=/output/dashboard.html
+    healthcheck:
+      test: ["CMD-SHELL", "pgrep supercronic > /dev/null"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
