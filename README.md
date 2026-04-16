@@ -17,10 +17,35 @@ any custom integration code.
 
 ## Architecture
 
+### Docker mode (recommended — always-on)
+
 ```
 ┌─────────────────────────────────────────────────────┐
 │                  Claude Desktop                      │
 │  (conversation, reasoning, natural-language output)  │
+└──────────────┬──────────────────────┬───────────────┘
+               │  MCP over SSE/HTTP   │  MCP over SSE/HTTP
+               ▼                      ▼
+  ┌────────────────────┐  ┌────────────────────┐
+  │  health-mcp:8001   │  │  hevy-mcp:8002     │
+  │  (this repo)       │  │  (mcp-proxy wraps  │
+  │  FastMCP + uvicorn │  │   hevy-mcp stdio)  │
+  └────────┬───────────┘  └────────────────────┘
+           │   Docker volume
+  ┌────────▼───────────────────────────────────┐
+  │   C:\Users\Avneet\Documents\Health Helper  │
+  │   health.db  (SQLite, journal_mode=DELETE) │
+  └────────────────────────────────────────────┘
+```
+
+Both containers have `restart: always` — they come back automatically when
+Docker Desktop starts at Windows login.
+
+### Local dev mode (stdio, for development only)
+
+```
+┌─────────────────────────────────────────────────────┐
+│                  Claude Desktop                      │
 └───────────────────────┬─────────────────────────────┘
                         │  MCP stdio transport
           ┌─────────────┴───────────────┐
@@ -34,14 +59,101 @@ any custom integration code.
    │          SQLite  (health.db)                  │
    │  foods │ meals │ targets                      │
    └───────────────────────────────────────────────┘
-          │
-   ┌──────▼──────────┐    ┌───────────────────────┐
-   │  Lose It CSV    │    │  USDA FoodData Central │
-   │  (import tool)  │    │  (Phase 1B — stub)     │
-   └─────────────────┘    └───────────────────────┘
 ```
 
-## Install
+## Install — Docker mode (recommended)
+
+### Prerequisites
+
+- [Docker Desktop for Windows](https://www.docker.com/products/docker-desktop/)
+  with **Start Docker Desktop when you log in** enabled
+  (Settings → General → "Start Docker Desktop when you log in")
+- A Hevy API key (Settings → Developer in the Hevy app)
+
+### Steps
+
+```bash
+git clone https://github.com/avneet/health-mcp
+cd health-mcp
+cp .env.example .env
+# Edit .env and fill in your HEVY_API_KEY
+```
+
+Start both containers:
+
+```bash
+docker compose up -d
+docker compose ps   # both should be "Up (healthy)" after ~40 s
+```
+
+### Register with Claude Desktop (Docker mode)
+
+Replace the `mcpServers` block in `%APPDATA%\Claude\claude_desktop_config.json`
+with the SSE URL format:
+
+```json
+{
+  "mcpServers": {
+    "health-mcp": {
+      "url": "http://127.0.0.1:8001/sse"
+    },
+    "hevy-mcp": {
+      "url": "http://127.0.0.1:8002/sse"
+    }
+  }
+}
+```
+
+Restart Claude Desktop. The servers connect over HTTP instead of spawning
+subprocesses.
+
+### Daily operations
+
+```bash
+# Start / stop the stack
+docker compose up -d
+docker compose down
+
+# Watch logs
+docker compose logs -f health-mcp
+docker compose logs -f hevy-mcp
+
+# Rebuild after a code change to health-mcp
+docker compose up -d --build health-mcp
+```
+
+---
+
+## Migrate from stdio to Docker
+
+If you previously had the stdio-based config, follow these steps **in order**:
+
+1. **Stop Claude Desktop** — this releases the SQLite file lock on `health.db`.
+
+2. **Delete the stale WAL files** from Windows. Open PowerShell and run:
+   ```powershell
+   Remove-Item "C:\Users\Avneet\Documents\Health Helper\health.db-wal",
+               "C:\Users\Avneet\Documents\Health Helper\health.db-shm" `
+               -ErrorAction SilentlyContinue
+   ```
+   > **Why:** SQLite in WAL mode leaves behind `.db-shm` and `.db-wal` files.
+   > Docker Desktop on Windows can't `mmap()` them (WSL2/DrvFS limitation).
+   > The container uses `journal_mode=DELETE` which avoids this entirely, but
+   > the leftover WAL files must be cleared once before the first Docker run.
+
+3. **Update `claude_desktop_config.json`** with the URL-based snippet above.
+
+4. **Start the Docker stack:**
+   ```bash
+   docker compose up -d
+   ```
+
+5. **Start Claude Desktop.** It now connects to the running containers over
+   HTTP instead of spawning subprocesses.
+
+---
+
+## Install — local dev mode (stdio)
 
 ### Prerequisites
 
@@ -66,10 +178,9 @@ To use a different path, set `HEALTH_DB_PATH` in a `.env` file:
 HEALTH_DB_PATH=C:\path\to\your\health.db
 ```
 
-### Register with Claude Desktop
+### Register with Claude Desktop (stdio mode)
 
-Add this to `%APPDATA%\Claude\claude_desktop_config.json` (create if it
-doesn't exist):
+Add this to `%APPDATA%\Claude\claude_desktop_config.json`:
 
 ```json
 {
@@ -89,8 +200,9 @@ doesn't exist):
 
 Restart Claude Desktop. The server will appear as a connected tool provider.
 
-> **Note:** If `uv` is not on the PATH that Claude Desktop sees, replace
-> `"command": "uv"` with the full path (find it with `where uv` in a terminal).
+> **Note:** `uv run health-mcp` (no flag) starts in stdio mode.
+> `uv run health-mcp --transport sse` starts an HTTP/SSE server on port 8001
+> (useful for local testing outside Docker).
 
 ---
 
@@ -185,8 +297,9 @@ together as needed — no custom integration code required.
 ## Development
 
 ```bash
-uv run pytest tests/ -v   # run tests (46 tests, all in-memory SQLite)
-uv run health-mcp         # start the server manually (stdio, for debugging)
+uv run pytest tests/ -v              # 46 tests, all in-memory SQLite (no Docker needed)
+uv run health-mcp                    # stdio mode (default) — for local debugging
+uv run health-mcp --transport sse    # SSE mode on 127.0.0.1:8001 — test without Docker
 ```
 
 ## License

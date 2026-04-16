@@ -30,17 +30,26 @@ def get_db_path() -> Path:
     return Path(env) if env else DEFAULT_DB_PATH
 
 
+_JOURNAL_MODE = os.environ.get("SQLITE_JOURNAL_MODE", "WAL").upper()
+
+
 def get_connection(db_path: Path | None = None) -> sqlite3.Connection:
     """Open (and create if necessary) the SQLite database.
 
     Returns a connection with ``row_factory = sqlite3.Row`` so callers can
     access columns by name.
+
+    The journal mode defaults to WAL (best for local dev) but can be
+    overridden via the ``SQLITE_JOURNAL_MODE`` environment variable.
+    Set it to ``DELETE`` when mounting the DB on a Docker Desktop Windows
+    volume — WAL mode requires mmap of ``.db-shm`` which isn't supported
+    on those mounts.
     """
     path = db_path or get_db_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(path))
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute(f"PRAGMA journal_mode={_JOURNAL_MODE}")
     conn.execute("PRAGMA foreign_keys=ON")
     return conn
 

@@ -11,8 +11,10 @@ All logging goes to stderr via the standard ``logging`` module.
 
 from __future__ import annotations
 
+import argparse
 import json
 import logging
+import os
 import sys
 
 from mcp.server.fastmcp import FastMCP
@@ -48,6 +50,8 @@ mcp = FastMCP(
         "database, update targets, and import Lose It CSV exports. "
         "This server pairs with the Hevy MCP server for cross-domain health + workout queries."
     ),
+    host=os.environ.get("MCP_HOST", "127.0.0.1"),
+    port=int(os.environ.get("MCP_PORT", "8001")),
 )
 
 # ---------------------------------------------------------------------------
@@ -280,9 +284,33 @@ def resource_staples() -> str:
 
 
 def main() -> None:
-    """Start the MCP server using the stdio transport."""
-    logger.info("Starting health-mcp server (stdio transport).")
-    mcp.run(transport="stdio")
+    """Start the MCP server.
+
+    Uses stdio transport by default for Claude Desktop subprocess mode.
+    Pass ``--transport sse`` to run an HTTP/SSE server (e.g. inside Docker).
+    Host and port are controlled by the ``MCP_HOST`` and ``MCP_PORT`` env vars
+    (defaults: 127.0.0.1 and 8001).
+    """
+    parser = argparse.ArgumentParser(description="health-mcp MCP server")
+    parser.add_argument(
+        "--transport",
+        choices=["stdio", "sse", "streamable-http"],
+        default="stdio",
+        help="Transport protocol to use (default: stdio)",
+    )
+    args = parser.parse_args()
+
+    if args.transport == "stdio":
+        logger.info("Starting health-mcp server (stdio transport).")
+    else:
+        logger.info(
+            "Starting health-mcp server (%s transport) on %s:%s.",
+            args.transport,
+            mcp.settings.host,
+            mcp.settings.port,
+        )
+
+    mcp.run(transport=args.transport)
 
 
 if __name__ == "__main__":
