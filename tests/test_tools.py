@@ -415,3 +415,35 @@ class TestImportLoseitCsv:
         assert "Meal entries imported: 2" in result
         count = conn.execute("SELECT COUNT(*) FROM foods WHERE name='Chicken'").fetchone()[0]
         assert count == 1
+
+
+# ---------------------------------------------------------------------------
+# Macro backfill seed
+# ---------------------------------------------------------------------------
+
+
+class TestMacroBackfill:
+    def test_inserts_7_rows(self, conn: sqlite3.Connection) -> None:
+        from health_mcp.seeds import seed_macro_backfill
+        n = seed_macro_backfill(conn)
+        assert n == 7
+
+    def test_idempotent(self, conn: sqlite3.Connection) -> None:
+        from health_mcp.seeds import seed_macro_backfill
+        seed_macro_backfill(conn)
+        n2 = seed_macro_backfill(conn)
+        assert n2 == 0
+
+    def test_source_is_backfill(self, conn: sqlite3.Connection) -> None:
+        from health_mcp.seeds import seed_macro_backfill
+        seed_macro_backfill(conn)
+        rows = conn.execute("SELECT * FROM meals WHERE source = 'manual_backfill'").fetchall()
+        assert len(rows) == 7
+
+    def test_weekly_rollup_reflects_backfill(self, conn: sqlite3.Connection) -> None:
+        from health_mcp.seeds import seed_macro_backfill, seed_targets
+        seed_targets(conn)
+        seed_macro_backfill(conn)
+        result = weekly_rollup(days=10, conn=conn)
+        # At least some rows should show up
+        assert "2026-04-" in result

@@ -107,7 +107,7 @@ def weekly_rollup(days: int = 7, conn: sqlite3.Connection | None = None) -> str:
         if kcal_target:
             if day_kcal <= kcal_target:
                 kcal_hits += 1
-                kcal_flag = " ✓"
+                kcal_flag = " [OK]"
             else:
                 kcal_flag = f" (over by {day_kcal - kcal_target:.0f})"
 
@@ -115,7 +115,7 @@ def weekly_rollup(days: int = 7, conn: sqlite3.Connection | None = None) -> str:
         if protein_target:
             if day_protein >= protein_target:
                 protein_hits += 1
-                protein_flag = " ✓"
+                protein_flag = " [OK]"
             else:
                 protein_flag = f" (short by {protein_target - day_protein:.0f}g)"
 

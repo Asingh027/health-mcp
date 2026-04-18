@@ -344,6 +344,57 @@ def seed_positions(conn: sqlite3.Connection, *, force: bool = False) -> int:
     return inserted
 
 
+# ---------------------------------------------------------------------------
+# Historical macro backfill — Apr 12–18 2026
+# ---------------------------------------------------------------------------
+# One row per day (synthetic noon timestamp). These are daily totals given
+# by Avneet, not individual meal entries.
+# Targets: 2200 kcal hard cap, 220g protein minimum.
+
+MACRO_BACKFILL: list[dict] = [
+    {"date": "2026-04-12", "kcal": 3325, "protein": 241, "notes": "BBQ + beer + HCCB"},
+    {"date": "2026-04-13", "kcal": 2409, "protein": 268, "notes": "3 HCCBs + smoothie + Sweetgreen"},
+    {"date": "2026-04-14", "kcal": 2480, "protein": 191, "notes": "No burritos — eggs/parathas day"},
+    {"date": "2026-04-15", "kcal": 2433, "protein": 268, "notes": "Push day — smoothie + Sweetgreen + HBCB"},
+    {"date": "2026-04-16", "kcal": 2244, "protein": 256, "notes": "Pull day — 3 HBCBs + sushi"},
+    {"date": "2026-04-17", "kcal": 2651, "protein": 227, "notes": "Fried chicken sandwich + HBCB"},
+    {"date": "2026-04-18", "kcal": 548,  "protein": 77,  "notes": "In progress (partial day)"},
+]
+
+
+def seed_macro_backfill(conn: sqlite3.Connection) -> int:
+    """Insert Avneet's Apr 12–18 macro backfill into the meals table.
+
+    Idempotent: skips any date that already has a 'manual_backfill' meal row.
+
+    Returns:
+        Number of rows inserted.
+    """
+    inserted = 0
+    for entry in MACRO_BACKFILL:
+        date = entry["date"]
+        existing = conn.execute(
+            "SELECT id FROM meals WHERE source = 'manual_backfill' AND date(timestamp) = ?",
+            (date,),
+        ).fetchone()
+        if existing:
+            logger.debug("Backfill row already exists for %s, skipping.", date)
+            continue
+        conn.execute(
+            """
+            INSERT INTO meals
+                (timestamp, food_name, servings, kcal, protein, fat, carbs, source, notes)
+            VALUES (?, ?, 1, ?, ?, NULL, NULL, 'manual_backfill', ?)
+            """,
+            (f"{date}T12:00:00", "Daily total (backfill)", entry["kcal"], entry["protein"], entry["notes"]),
+        )
+        inserted += 1
+
+    conn.commit()
+    logger.info("Macro backfill: inserted %d rows.", inserted)
+    return inserted
+
+
 def run_seeds(conn: sqlite3.Connection | None = None) -> None:
     """Run all seeds against the production database (or a provided conn)."""
     if conn is None:
@@ -354,6 +405,7 @@ def run_seeds(conn: sqlite3.Connection | None = None) -> None:
     seed_targets(conn)
     seed_grocery_items(conn)
     seed_positions(conn)
+    seed_macro_backfill(conn)
 
 
 if __name__ == "__main__":
