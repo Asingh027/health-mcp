@@ -18,7 +18,6 @@ from health_mcp.db import (
     insert_food,
     insert_grocery_item,
     insert_target,
-    upsert_position,
 )
 
 logger = logging.getLogger(__name__)
@@ -149,70 +148,6 @@ BASELINE_GROCERY_ITEMS: list[dict] = [
     {"item": "Cacao nibs", "category": "pantry", "notes": "for protein cookie dough recipe, sub for chocolate chips"},
 ]
 
-# ---------------------------------------------------------------------------
-# Baseline positions — Avneet's known Schwab holdings (Apr 10 trading report)
-# ---------------------------------------------------------------------------
-# XOM weighted avg: (7 * 147.50 + 8 * 160.65) / 15 = $154.51
-
-BASELINE_POSITIONS: list[dict] = [
-    {
-        "ticker": "AMZN",
-        "shares": 4,
-        "cost_basis": 219.18,
-        "account": "schwab",
-        "notes": "2 lots: 2@$206.90 + 2@$231.45",
-    },
-    {
-        "ticker": "NVDA",
-        "shares": 10,
-        "cost_basis": 178.00,
-        "account": "schwab",
-        "notes": None,
-    },
-    {
-        "ticker": "PLTR",
-        "shares": 15,
-        "cost_basis": 0.01,  # placeholder — cost basis TBD
-        "account": "schwab",
-        "notes": "cost basis TBD",
-    },
-    {
-        "ticker": "NFLX",
-        "shares": 20,
-        "cost_basis": 93.00,
-        "account": "schwab",
-        "notes": "multiple lots, see trading report for details",
-    },
-    {
-        "ticker": "COIN",
-        "shares": 10,
-        "cost_basis": 0.01,  # placeholder — cost basis TBD
-        "account": "schwab",
-        "notes": "cost basis TBD - down ~16.68% as of Apr 10 trading report",
-    },
-    {
-        "ticker": "IBM",
-        "shares": 11,
-        "cost_basis": 277.00,
-        "account": "schwab",
-        "notes": "down ~11.99% as of Apr 10 report",
-    },
-    {
-        "ticker": "DDOG",
-        "shares": 5,
-        "cost_basis": 122.00,
-        "account": "schwab",
-        "notes": "down ~5.87% as of Apr 10 report",
-    },
-    {
-        "ticker": "XOM",
-        "shares": 15,
-        "cost_basis": 154.51,  # weighted avg of 7@$147.50 + 8@$160.65
-        "account": "schwab",
-        "notes": "7@$147.50 + 8@$160.65",
-    },
-]
-
 
 # ---------------------------------------------------------------------------
 # Seed functions
@@ -309,40 +244,6 @@ def seed_grocery_items(conn: sqlite3.Connection, *, force: bool = False) -> int:
     return inserted
 
 
-def seed_positions(conn: sqlite3.Connection, *, force: bool = False) -> int:
-    """Insert baseline portfolio positions if the positions table is empty.
-
-    Args:
-        conn: Open database connection.
-        force: If True, insert even if rows already exist.
-
-    Returns:
-        Number of positions inserted.
-    """
-    existing_count = conn.execute("SELECT COUNT(*) FROM positions").fetchone()[0]
-    if existing_count > 0 and not force:
-        logger.info("Positions table already populated (%d rows), skipping seed.", existing_count)
-        return 0
-
-    inserted = 0
-    for pos in BASELINE_POSITIONS:
-        try:
-            upsert_position(
-                conn,
-                ticker=pos["ticker"],
-                shares=pos["shares"],
-                cost_basis=pos["cost_basis"],
-                account=pos.get("account", "schwab"),
-                notes=pos.get("notes"),
-                action="seed",
-            )
-            inserted += 1
-        except Exception as exc:  # pragma: no cover
-            logger.debug("Skipping position '%s': %s", pos["ticker"], exc)
-
-    logger.info("Seeded %d positions.", inserted)
-    return inserted
-
 
 # ---------------------------------------------------------------------------
 # Historical macro backfill — Apr 12–18 2026
@@ -404,7 +305,6 @@ def run_seeds(conn: sqlite3.Connection | None = None) -> None:
     seed_foods(conn)
     seed_targets(conn)
     seed_grocery_items(conn)
-    seed_positions(conn)
     seed_macro_backfill(conn)
 
 

@@ -34,15 +34,6 @@ from health_mcp.tools.grocery import (
     remove_grocery_item,
     clear_grocery_list,
 )
-from health_mcp.tools.positions import (
-    add_position,
-    update_position,
-    sell_position,
-    get_positions_list,
-    get_portfolio_summary,
-    get_position_history,
-    remove_position,
-)
 
 # ---------------------------------------------------------------------------
 # Logging — write to stderr so stdout stays clean for JSON-RPC
@@ -64,7 +55,8 @@ mcp = FastMCP(
     instructions=(
         "Personal health and macro tracking server for Avneet. "
         "Use the tools here to log food, query daily macros, manage the known-foods "
-        "database, update targets, and import Lose It CSV exports. "
+        "database, update targets, import Lose It CSV exports, and manage the grocery list. "
+        "Portfolio and position tracking has moved to trading-mcp. "
         "This server pairs with the Hevy MCP server for cross-domain health + workout queries."
     ),
     host=os.environ.get("MCP_HOST", "127.0.0.1"),
@@ -345,136 +337,6 @@ def clear_grocery_list_tool(checked_only: bool = True) -> str:
                       If False, clear the entire list.
     """
     return clear_grocery_list(checked_only=checked_only)
-
-
-# ---------------------------------------------------------------------------
-# Tools — portfolio / position tracking
-# ---------------------------------------------------------------------------
-
-
-@mcp.tool()
-def add_position_tool(
-    ticker: str,
-    shares: float,
-    cost_basis: float,
-    account: str = "schwab",
-    date_acquired: str | None = None,
-    notes: str | None = None,
-) -> str:
-    """Add a new holding or accumulate shares in an existing position.
-
-    If the ticker already exists in this account, shares are added and the
-    cost basis is recalculated as a weighted average.
-
-    Args:
-        ticker: Stock ticker symbol (e.g. "AMZN").
-        shares: Number of shares to add.
-        cost_basis: Price per share paid.
-        account: Brokerage account label. Defaults to "schwab".
-        date_acquired: Optional acquisition date (e.g. "2024-03-15").
-        notes: Free-text notes (lot details, strategy, etc.).
-    """
-    return add_position(ticker, shares, cost_basis, account=account,
-                        date_acquired=date_acquired, notes=notes)
-
-
-@mcp.tool()
-def update_position_tool(
-    ticker: str,
-    shares: float | None = None,
-    cost_basis: float | None = None,
-    account: str = "schwab",
-    notes: str | None = None,
-) -> str:
-    """Directly overwrite position shares and/or cost basis (for corrections).
-
-    This is a hard set — not weighted-average accumulation. Use
-    ``add_position_tool`` for normal buys.
-
-    Args:
-        ticker: Stock ticker symbol.
-        shares: New share count (omit to keep current).
-        cost_basis: New cost basis per share (omit to keep current).
-        account: Brokerage account. Defaults to "schwab".
-        notes: Optional notes update.
-    """
-    return update_position(ticker, shares=shares, cost_basis=cost_basis,
-                           account=account, notes=notes)
-
-
-@mcp.tool()
-def sell_position_tool(
-    ticker: str,
-    shares: float,
-    price: float,
-    account: str = "schwab",
-    notes: str | None = None,
-) -> str:
-    """Record a sale, reduce share count, and calculate realized P&L.
-
-    If all remaining shares are sold the position is closed and deleted.
-
-    Args:
-        ticker: Stock ticker symbol.
-        shares: Number of shares sold.
-        price: Sale price per share.
-        account: Brokerage account. Defaults to "schwab".
-        notes: Optional notes (e.g. "took profit before earnings").
-    """
-    return sell_position(ticker, shares, price, account=account, notes=notes)
-
-
-@mcp.tool()
-def get_positions_tool(account: str | None = None) -> str:
-    """Return all holdings with shares, cost basis, and allocation %.
-
-    Live prices are not shown here — call get_stock_latest_quote (alpaca-mcp)
-    for current prices to compute unrealized P&L.
-
-    Args:
-        account: Optional filter (e.g. "schwab", "alpaca"). Omit for all accounts.
-    """
-    return get_positions_list(account=account)
-
-
-@mcp.tool()
-def get_portfolio_summary_tool(account: str | None = None) -> str:
-    """Return cost-basis portfolio overview with allocation percentages.
-
-    Args:
-        account: Optional account filter. Omit for all accounts.
-    """
-    return get_portfolio_summary(account=account)
-
-
-@mcp.tool()
-def get_position_history_tool(
-    ticker: str | None = None,
-    account: str | None = None,
-    days: int = 30,
-) -> str:
-    """Return the position transaction log (buys, sells, corrections).
-
-    Args:
-        ticker: Filter by ticker (optional).
-        account: Filter by account (optional).
-        days: How many days back to look. Defaults to 30.
-    """
-    return get_position_history(ticker=ticker, account=account, days=days)
-
-
-@mcp.tool()
-def remove_position_tool(ticker: str, account: str = "schwab") -> str:
-    """Delete a position entirely (for data corrections, not real sells).
-
-    Use ``sell_position_tool`` for actual sales. This is only for removing
-    erroneous entries.
-
-    Args:
-        ticker: Stock ticker symbol.
-        account: Brokerage account. Defaults to "schwab".
-    """
-    return remove_position(ticker, account=account)
 
 
 # ---------------------------------------------------------------------------
