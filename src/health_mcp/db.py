@@ -96,6 +96,41 @@ CREATE TABLE IF NOT EXISTS targets (
     carbs_target         REAL,
     water_gallons_target REAL    DEFAULT 1.0
 );
+
+CREATE TABLE IF NOT EXISTS grocery_items (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    item       TEXT    NOT NULL,
+    category   TEXT    NOT NULL DEFAULT 'other',
+    quantity   TEXT,
+    notes      TEXT,
+    checked    INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT    NOT NULL DEFAULT (datetime('now')),
+    checked_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS positions (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    ticker        TEXT    NOT NULL,
+    shares        REAL    NOT NULL,
+    cost_basis    REAL    NOT NULL,
+    account       TEXT    NOT NULL DEFAULT 'schwab',
+    date_acquired TEXT,
+    notes         TEXT,
+    created_at    TEXT    NOT NULL DEFAULT (datetime('now')),
+    updated_at    TEXT    NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (ticker, account)
+);
+
+CREATE TABLE IF NOT EXISTS position_history (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    ticker    TEXT    NOT NULL,
+    action    TEXT    NOT NULL,
+    shares    REAL    NOT NULL,
+    price     REAL    NOT NULL,
+    account   TEXT    NOT NULL DEFAULT 'schwab',
+    notes     TEXT,
+    timestamp TEXT    NOT NULL DEFAULT (datetime('now'))
+);
 """
 
 
@@ -313,3 +348,293 @@ def get_current_targets(conn: sqlite3.Connection) -> dict[str, Any] | None:
         "SELECT * FROM targets WHERE effective_from <= date('now') ORDER BY effective_from DESC, id DESC LIMIT 1",
     )
     return row_to_dict(row)
+
+
+# ---------------------------------------------------------------------------
+# Grocery helpers
+# ---------------------------------------------------------------------------
+
+def insert_grocery_item(
+    conn: sqlite3.Connection,
+    *,
+    item: str,
+    category: str = "other",
+    quantity: str | None = None,
+    notes: str | None = None,
+) -> int:
+    """Insert a grocery item and return its new id."""
+    cur = conn.execute(
+        "INSERT INTO grocery_items (item, category, quantity, notes) VALUES (?, ?, ?, ?)",
+        (item, category, quantity, notes),
+    )
+    conn.commit()
+    return cur.lastrowid  # type: ignore[return-value]
+
+
+def get_grocery_items(
+    conn: sqlite3.Connection, include_checked: bool = False
+) -> list[dict[str, Any]]:
+    """Return grocery items ordered by category then item name."""
+    if include_checked:
+        rows = fetchall(conn, "SELECT * FROM grocery_items ORDER BY category, item")
+    else:
+        rows = fetchall(conn, "SELECT * FROM grocery_items WHERE checked = 0 ORDER BY category, item")
+    return rows_to_dicts(rows)
+
+
+def find_grocery_item(
+    conn: sqlite3.Connection, item_id_or_name: str | int
+) -> dict[str, Any] | None:
+    """Look up a grocery item by integer id or fuzzy name match.
+
+    Returns the first match, or None.
+    """
+    # Try integer id first
+    try:
+        row_id = int(item_id_or_name)
+        row = fetchone(conn, "SELECT * FROM grocery_items WHERE id = ?", (row_id,))
+        return row_to_dict(row)
+    except (ValueError, TypeError):
+        pass
+    # Fall back to case-insensitive substring match on item name
+    row = fetchone(
+        conn,
+        "SELECT * FROM grocery_items WHERE lower(item) LIKE lower(?) ORDER BY checked, id LIMIT 1",
+        (f"%{item_id_or_name}%",),
+    )
+    return row_to_dict(row)
+
+
+def check_grocery_item(conn: sqlite3.Connection, item_id: int) -> None:
+    """Mark a grocery item as bought."""
+    conn.execute(
+        "UPDATE grocery_items SET checked = 1, checked_at = datetime('now') WHERE id = ?",
+        (item_id,),
+    )
+    conn.commit()
+
+
+def delete_grocery_item(conn: sqlite3.Connection, item_id: int) -> None:
+    """Delete a grocery item by id."""
+    conn.execute("DELETE FROM grocery_items WHERE id = ?", (item_id,))
+    conn.commit()
+
+
+def clear_grocery_items(conn: sqlite3.Connection, checked_only: bool = True) -> int:
+    """Delete grocery items. Returns count deleted."""
+    if checked_only:
+        count = conn.execute("SELECT COUNT(*) FROM grocery_items WHERE checked = 1").fetchone()[0]
+        conn.execute("DELETE FROM grocery_items WHERE checked = 1")
+    else:
+        count = conn.execute("SELECT COUNT(*) FROM grocery_items").fetchone()[0]
+        conn.execute("DELETE FROM grocery_items")
+    conn.commit()
+    return count
+
+
+# ---------------------------------------------------------------------------
+# Positions helpers
+# ---------------------------------------------------------------------------
+
+def upsert_position(
+    conn: sqlite3.Connection,
+    *,
+    ticker: str,
+    shares: float,
+    cost_basis: float,
+    account: str = "schwab",
+    date_acquired: str | None = None,
+    notes: str | None = None,
+    action: str = "buy",
+) -> tuple[int, bool]:
+    """Insert or update a position using weighted-average cost basis.
+
+    If ticker+account already exists, shares are added and cost basis is
+    recalculated as a weighted average. A position_history row is always
+    inserted.
+
+    Returns:
+        (position_id, created) where created is True if a new row was inserted.
+    """
+    ticker = ticker.upper()
+    existing = fetchone(
+        conn, "SELECT * FROM positions WHERE ticker = ? AND account = ?", (ticker, account)
+    )
+
+    if existing:
+        old_shares = existing["shares"]
+        old_cost = existing["cost_basis"]
+        new_total_shares = old_shares + shares
+        new_cost_basis = ((old_shares * old_cost) + (shares * cost_basis)) / new_total_shares
+        conn.execute(
+            """
+            UPDATE positions
+            SET shares = ?, cost_basis = ?, updated_at = datetime('now'),
+                notes = COALESCE(?, notes)
+            WHERE ticker = ? AND account = ?
+            """,
+            (new_total_shares, new_cost_basis, notes, ticker, account),
+        )
+        position_id = existing["id"]
+        created = False
+    else:
+        cur = conn.execute(
+            """
+            INSERT INTO positions (ticker, shares, cost_basis, account, date_acquired, notes)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (ticker, shares, cost_basis, account, date_acquired, notes),
+        )
+        position_id = cur.lastrowid
+        created = True
+
+    # Log to history
+    conn.execute(
+        "INSERT INTO position_history (ticker, action, shares, price, account, notes) VALUES (?, ?, ?, ?, ?, ?)",
+        (ticker, action, shares, cost_basis, account, notes),
+    )
+    conn.commit()
+    return position_id, created  # type: ignore[return-value]
+
+
+def get_positions(
+    conn: sqlite3.Connection, account: str | None = None
+) -> list[dict[str, Any]]:
+    """Return all position rows, optionally filtered by account."""
+    if account:
+        rows = fetchall(
+            conn, "SELECT * FROM positions WHERE account = ? ORDER BY ticker", (account,)
+        )
+    else:
+        rows = fetchall(conn, "SELECT * FROM positions ORDER BY account, ticker")
+    return rows_to_dicts(rows)
+
+
+def get_position(
+    conn: sqlite3.Connection, ticker: str, account: str = "schwab"
+) -> dict[str, Any] | None:
+    """Return a single position row."""
+    row = fetchone(
+        conn,
+        "SELECT * FROM positions WHERE ticker = ? AND account = ?",
+        (ticker.upper(), account),
+    )
+    return row_to_dict(row)
+
+
+def update_position_direct(
+    conn: sqlite3.Connection,
+    *,
+    ticker: str,
+    account: str = "schwab",
+    shares: float | None = None,
+    cost_basis: float | None = None,
+    notes: str | None = None,
+) -> bool:
+    """Directly overwrite shares/cost_basis for corrections. Returns True if found."""
+    ticker = ticker.upper()
+    existing = get_position(conn, ticker, account)
+    if not existing:
+        return False
+    new_shares = shares if shares is not None else existing["shares"]
+    new_cost = cost_basis if cost_basis is not None else existing["cost_basis"]
+    new_notes = notes if notes is not None else existing["notes"]
+    conn.execute(
+        """
+        UPDATE positions
+        SET shares = ?, cost_basis = ?, notes = ?, updated_at = datetime('now')
+        WHERE ticker = ? AND account = ?
+        """,
+        (new_shares, new_cost, new_notes, ticker, account),
+    )
+    conn.execute(
+        "INSERT INTO position_history (ticker, action, shares, price, account, notes) VALUES (?, 'correction', ?, ?, ?, ?)",
+        (ticker, new_shares, new_cost, account, notes),
+    )
+    conn.commit()
+    return True
+
+
+def sell_position_shares(
+    conn: sqlite3.Connection,
+    *,
+    ticker: str,
+    shares: float,
+    price: float,
+    account: str = "schwab",
+    notes: str | None = None,
+) -> dict[str, Any]:
+    """Reduce a position by *shares* sold at *price*.
+
+    Returns a dict with: ticker, shares_sold, price, realized_pnl,
+    shares_remaining, deleted (bool).
+    """
+    ticker = ticker.upper()
+    existing = get_position(conn, ticker, account)
+    if not existing:
+        return {"error": f"{ticker} not found in {account}"}
+
+    realized_pnl = (price - existing["cost_basis"]) * shares
+    shares_remaining = existing["shares"] - shares
+
+    if shares_remaining <= 0:
+        conn.execute("DELETE FROM positions WHERE ticker = ? AND account = ?", (ticker, account))
+        deleted = True
+        shares_remaining = 0.0
+    else:
+        conn.execute(
+            "UPDATE positions SET shares = ?, updated_at = datetime('now') WHERE ticker = ? AND account = ?",
+            (shares_remaining, ticker, account),
+        )
+        deleted = False
+
+    conn.execute(
+        "INSERT INTO position_history (ticker, action, shares, price, account, notes) VALUES (?, 'sell', ?, ?, ?, ?)",
+        (ticker, shares, price, account, notes),
+    )
+    conn.commit()
+
+    return {
+        "ticker": ticker,
+        "shares_sold": shares,
+        "price": price,
+        "cost_basis": existing["cost_basis"],
+        "realized_pnl": realized_pnl,
+        "shares_remaining": shares_remaining,
+        "deleted": deleted,
+    }
+
+
+def delete_position(conn: sqlite3.Connection, ticker: str, account: str = "schwab") -> bool:
+    """Delete a position entirely (for corrections). Returns True if found."""
+    ticker = ticker.upper()
+    existing = get_position(conn, ticker, account)
+    if not existing:
+        return False
+    conn.execute("DELETE FROM positions WHERE ticker = ? AND account = ?", (ticker, account))
+    conn.execute(
+        "INSERT INTO position_history (ticker, action, shares, price, account, notes) VALUES (?, 'remove', ?, 0, ?, 'manually removed')",
+        (ticker, existing["shares"], account),
+    )
+    conn.commit()
+    return True
+
+
+def get_position_history_rows(
+    conn: sqlite3.Connection,
+    ticker: str | None = None,
+    account: str | None = None,
+    days: int = 30,
+) -> list[dict[str, Any]]:
+    """Return position_history rows filtered by ticker/account/days."""
+    conditions = ["date(timestamp) >= date('now', ? || ' days')"]
+    params: list[Any] = [f"-{days}"]
+    if ticker:
+        conditions.append("ticker = ?")
+        params.append(ticker.upper())
+    if account:
+        conditions.append("account = ?")
+        params.append(account)
+    where = " AND ".join(conditions)
+    rows = fetchall(conn, f"SELECT * FROM position_history WHERE {where} ORDER BY timestamp DESC", tuple(params))
+    return rows_to_dicts(rows)
