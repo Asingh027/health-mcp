@@ -26,6 +26,23 @@ from health_mcp.tools.log_food import log_food, log_known_food
 from health_mcp.tools.loseit import import_loseit_csv
 from health_mcp.tools.query import recent_meals, today_summary, weekly_rollup
 from health_mcp.tools.targets import get_targets, update_targets
+from health_mcp.tools.grocery import (
+    add_grocery_item,
+    add_grocery_items_bulk,
+    get_grocery_list,
+    check_grocery_item as _check_grocery_item,
+    remove_grocery_item,
+    clear_grocery_list,
+)
+from health_mcp.tools.positions import (
+    add_position,
+    update_position,
+    sell_position,
+    get_positions_list,
+    get_portfolio_summary,
+    get_position_history,
+    remove_position,
+)
 
 # ---------------------------------------------------------------------------
 # Logging — write to stderr so stdout stays clean for JSON-RPC
@@ -245,6 +262,219 @@ def import_loseit(file_path: str) -> str:
         file_path: Absolute path to the Lose It .csv export file.
     """
     return import_loseit_csv(file_path)
+
+
+# ---------------------------------------------------------------------------
+# Tools — grocery list
+# ---------------------------------------------------------------------------
+
+
+@mcp.tool()
+def add_grocery_item_tool(
+    item: str,
+    category: str = "other",
+    quantity: str | None = None,
+    notes: str | None = None,
+) -> str:
+    """Add a single item to the grocery list.
+
+    Args:
+        item: Item name, e.g. "Greek yogurt".
+        category: One of: produce, protein, dairy, pantry, supplements, other.
+        quantity: Free-text quantity, e.g. "2 bags", "1 lb". Optional.
+        notes: Any extra notes. Optional.
+    """
+    return add_grocery_item(item, category=category, quantity=quantity, notes=notes)
+
+
+@mcp.tool()
+def add_grocery_items_bulk_tool(items: str) -> str:
+    """Bulk-add grocery items from a JSON list.
+
+    Accepts a JSON string representing a list of objects. Each object must
+    have an ``item`` key. Optional keys: ``category``, ``quantity``, ``notes``.
+
+    Example:
+        '[{"item": "oat flour", "category": "pantry", "quantity": "2 lb"},
+          {"item": "Greek yogurt", "category": "dairy"}]'
+
+    Args:
+        items: JSON string — a list of item dicts.
+    """
+    return add_grocery_items_bulk(items)
+
+
+@mcp.tool()
+def get_grocery_list_tool(include_checked: bool = False) -> str:
+    """Return the grocery list grouped by category.
+
+    Args:
+        include_checked: If True, show bought items too. Defaults to False
+                         (only items still needed).
+    """
+    return get_grocery_list(include_checked=include_checked)
+
+
+@mcp.tool()
+def check_grocery_item_tool(item_id_or_name: str) -> str:
+    """Mark a grocery item as bought.
+
+    Args:
+        item_id_or_name: The integer id (e.g. "3") or a partial item name
+                         (e.g. "yogurt"). Matches the first unchecked item.
+    """
+    return _check_grocery_item(item_id_or_name)
+
+
+@mcp.tool()
+def remove_grocery_item_tool(item_id_or_name: str) -> str:
+    """Delete a grocery item from the list entirely.
+
+    Args:
+        item_id_or_name: Integer id or partial name match.
+    """
+    return remove_grocery_item(item_id_or_name)
+
+
+@mcp.tool()
+def clear_grocery_list_tool(checked_only: bool = True) -> str:
+    """Remove bought items (or the whole grocery list).
+
+    Args:
+        checked_only: If True (default), only remove bought items.
+                      If False, clear the entire list.
+    """
+    return clear_grocery_list(checked_only=checked_only)
+
+
+# ---------------------------------------------------------------------------
+# Tools — portfolio / position tracking
+# ---------------------------------------------------------------------------
+
+
+@mcp.tool()
+def add_position_tool(
+    ticker: str,
+    shares: float,
+    cost_basis: float,
+    account: str = "schwab",
+    date_acquired: str | None = None,
+    notes: str | None = None,
+) -> str:
+    """Add a new holding or accumulate shares in an existing position.
+
+    If the ticker already exists in this account, shares are added and the
+    cost basis is recalculated as a weighted average.
+
+    Args:
+        ticker: Stock ticker symbol (e.g. "AMZN").
+        shares: Number of shares to add.
+        cost_basis: Price per share paid.
+        account: Brokerage account label. Defaults to "schwab".
+        date_acquired: Optional acquisition date (e.g. "2024-03-15").
+        notes: Free-text notes (lot details, strategy, etc.).
+    """
+    return add_position(ticker, shares, cost_basis, account=account,
+                        date_acquired=date_acquired, notes=notes)
+
+
+@mcp.tool()
+def update_position_tool(
+    ticker: str,
+    shares: float | None = None,
+    cost_basis: float | None = None,
+    account: str = "schwab",
+    notes: str | None = None,
+) -> str:
+    """Directly overwrite position shares and/or cost basis (for corrections).
+
+    This is a hard set — not weighted-average accumulation. Use
+    ``add_position_tool`` for normal buys.
+
+    Args:
+        ticker: Stock ticker symbol.
+        shares: New share count (omit to keep current).
+        cost_basis: New cost basis per share (omit to keep current).
+        account: Brokerage account. Defaults to "schwab".
+        notes: Optional notes update.
+    """
+    return update_position(ticker, shares=shares, cost_basis=cost_basis,
+                           account=account, notes=notes)
+
+
+@mcp.tool()
+def sell_position_tool(
+    ticker: str,
+    shares: float,
+    price: float,
+    account: str = "schwab",
+    notes: str | None = None,
+) -> str:
+    """Record a sale, reduce share count, and calculate realized P&L.
+
+    If all remaining shares are sold the position is closed and deleted.
+
+    Args:
+        ticker: Stock ticker symbol.
+        shares: Number of shares sold.
+        price: Sale price per share.
+        account: Brokerage account. Defaults to "schwab".
+        notes: Optional notes (e.g. "took profit before earnings").
+    """
+    return sell_position(ticker, shares, price, account=account, notes=notes)
+
+
+@mcp.tool()
+def get_positions_tool(account: str | None = None) -> str:
+    """Return all holdings with shares, cost basis, and allocation %.
+
+    Live prices are not shown here — call get_stock_latest_quote (alpaca-mcp)
+    for current prices to compute unrealized P&L.
+
+    Args:
+        account: Optional filter (e.g. "schwab", "alpaca"). Omit for all accounts.
+    """
+    return get_positions_list(account=account)
+
+
+@mcp.tool()
+def get_portfolio_summary_tool(account: str | None = None) -> str:
+    """Return cost-basis portfolio overview with allocation percentages.
+
+    Args:
+        account: Optional account filter. Omit for all accounts.
+    """
+    return get_portfolio_summary(account=account)
+
+
+@mcp.tool()
+def get_position_history_tool(
+    ticker: str | None = None,
+    account: str | None = None,
+    days: int = 30,
+) -> str:
+    """Return the position transaction log (buys, sells, corrections).
+
+    Args:
+        ticker: Filter by ticker (optional).
+        account: Filter by account (optional).
+        days: How many days back to look. Defaults to 30.
+    """
+    return get_position_history(ticker=ticker, account=account, days=days)
+
+
+@mcp.tool()
+def remove_position_tool(ticker: str, account: str = "schwab") -> str:
+    """Delete a position entirely (for data corrections, not real sells).
+
+    Use ``sell_position_tool`` for actual sales. This is only for removing
+    erroneous entries.
+
+    Args:
+        ticker: Stock ticker symbol.
+        account: Brokerage account. Defaults to "schwab".
+    """
+    return remove_position(ticker, account=account)
 
 
 # ---------------------------------------------------------------------------
