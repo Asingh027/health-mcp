@@ -30,7 +30,7 @@ htmlcov/
 *.env.local
 
 # Data / DB (user-specific runtime files)
-data/
+/data/
 *.db
 *.sqlite
 *.sqlite3
