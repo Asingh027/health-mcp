@@ -25,7 +25,7 @@ from typing import Any
 logger = logging.getLogger("health_mcp.hevy_poller")
 
 try:
-    from notify import send as notify_send
+    from health_mcp.notify_utils import send as notify_send
 except ImportError:
     def notify_send(*a: Any, **kw: Any) -> None:  # type: ignore[misc]
         pass

@@ -14,7 +14,7 @@ import sqlite3
 from typing import Any
 
 try:
-    from notify import send as notify_send
+    from health_mcp.notify_utils import send as notify_send
 except ImportError:
     def notify_send(*a: Any, **kw: Any) -> None:  # type: ignore[misc]
         pass
@@ -123,7 +123,8 @@ def sync_renpho(days: int = 30, conn: sqlite3.Connection | None = None) -> str:
     newest_inserted: dict | None = None
     for m in measurements:
         ts = m.get("renpho_ts")
-        if ts and body_measurement_exists(_conn, ts):
+        # `if ts` silently skips zero — use `is not None` so renpho_ts=0 still deduplicates
+        if ts is not None and body_measurement_exists(_conn, ts):
             skipped += 1
             continue
         insert_body_measurement(
@@ -143,10 +144,11 @@ def sync_renpho(days: int = 30, conn: sqlite3.Connection | None = None) -> str:
             protein_pct=m.get("protein_pct"),
             source="renpho",
         )
-        if newest_inserted is None:  # measurements are newest-first
+        if newest_inserted is None:  # measurements are newest-first from Renpho
             newest_inserted = m
         inserted += 1
 
+    # One notification per sync call, only for genuinely new data
     if inserted > 0 and newest_inserted is not None:
         _send_weigh_in_notification(_conn, newest_inserted)
 

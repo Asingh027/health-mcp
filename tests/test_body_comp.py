@@ -214,6 +214,51 @@ class TestSyncRenpho:
         msg = mock_notify.call_args[0][0]
         assert "lbs since last weigh-in" in msg
 
+    def test_second_sync_sends_no_notification(self, conn: sqlite3.Connection) -> None:
+        """Calling sync twice in a row must notify exactly once (DB-level dedup)."""
+        raw = [self._make_raw(1776000020, "2026-04-19 10:00:00", 135.4, 42.2, 37.3)]
+        with patch("health_mcp.data.renpho.RenphoClient") as MockClient:
+            instance = MockClient.return_value
+            instance.get_all_measurements.return_value = raw
+            with patch.dict("os.environ", {"RENPHO_EMAIL": "a@b.com", "RENPHO_PASSWORD": "pw"}):
+                with patch("health_mcp.tools.body_comp.notify_send") as mock_notify:
+                    sync_renpho(days=30, conn=conn)   # first call
+                    assert mock_notify.call_count == 1
+                    mock_notify.reset_mock()
+                    sync_renpho(days=30, conn=conn)   # second call — all measurements already in DB
+                    mock_notify.assert_not_called()
+
+    def test_zero_renpho_ts_deduplicates(self, conn: sqlite3.Connection) -> None:
+        """renpho_ts=0 must still trigger the dedup check, not bypass it via `if ts`."""
+        _insert(conn, "2026-04-19 10:00:00", 298.5, renpho_ts=0)
+        # Mock fetch_measurements directly to inject renpho_ts=0 (bypasses date filter)
+        m = {
+            "timestamp": "2026-04-19 10:00:00", "renpho_ts": 0,
+            "weight_lbs": 298.5, "body_fat_pct": 42.2, "muscle_mass_lbs": 111.3,
+        }
+        with patch("health_mcp.data.renpho.fetch_measurements", return_value=[m]):
+            with patch("health_mcp.tools.body_comp.notify_send") as mock_notify:
+                result = sync_renpho(days=30, conn=conn)
+        mock_notify.assert_not_called()
+        assert "Already in DB (skipped):   1" in result
+
+    def test_multiple_measurements_single_notification(self, conn: sqlite3.Connection) -> None:
+        """When Renpho returns multiple new measurements, exactly one notification fires."""
+        raw = [
+            self._make_raw(1776000030, "2026-04-19 10:00:00", 135.4, 42.2, 37.3),
+            self._make_raw(1776000031, "2026-04-18 10:00:00", 135.6, 42.4, 37.1),
+            self._make_raw(1776000032, "2026-04-17 10:00:00", 135.8, 42.6, 36.9),
+        ]
+        with patch("health_mcp.data.renpho.RenphoClient") as MockClient:
+            instance = MockClient.return_value
+            instance.get_all_measurements.return_value = raw
+            with patch.dict("os.environ", {"RENPHO_EMAIL": "a@b.com", "RENPHO_PASSWORD": "pw"}):
+                with patch("health_mcp.tools.body_comp.notify_send") as mock_notify:
+                    sync_renpho(days=30, conn=conn)
+        assert mock_notify.call_count == 1  # exactly one notification regardless of row count
+        msg = mock_notify.call_args[0][0]
+        assert "Weigh-in" in msg  # message is for the most recent measurement
+
     def test_muscle_mass_lbs_calculated(self, conn: sqlite3.Connection) -> None:
         # 37.3% of 298.5 lbs = 111.3 lbs
         raw = [self._make_raw(1776000002, "2026-04-19 10:00:00", 135.4, 42.2, 37.3)]
