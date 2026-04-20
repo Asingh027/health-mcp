@@ -10,7 +10,9 @@ Reads from the ``body_measurements`` table and syncs from the Renpho API.
 
 from __future__ import annotations
 
+import os
 import sqlite3
+from pathlib import Path
 from typing import Any
 
 try:
@@ -20,13 +22,35 @@ except ImportError:
         pass
 
 from health_mcp.db import (
-    body_measurement_exists,
     get_body_measurements_for_range,
     get_connection,
     get_latest_body_measurement,
     init_db,
     insert_body_measurement,
 )
+
+# ---------------------------------------------------------------------------
+# File-based "last notified" guard — persists across server restarts
+# ---------------------------------------------------------------------------
+
+def _notified_path() -> Path:
+    return Path(os.environ.get(
+        "RENPHO_NOTIFIED_PATH",
+        str(Path.home() / "Documents" / "Health Helper" / "renpho_last_notified.txt"),
+    ))
+
+
+def _read_last_notified() -> str | None:
+    try:
+        return _notified_path().read_text(encoding="utf-8").strip() or None
+    except FileNotFoundError:
+        return None
+
+
+def _write_last_notified(key: str) -> None:
+    p = _notified_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(key, encoding="utf-8")
 
 
 def get_latest_weight(conn: sqlite3.Connection | None = None) -> str:
@@ -123,11 +147,22 @@ def sync_renpho(days: int = 30, conn: sqlite3.Connection | None = None) -> str:
     newest_inserted: dict | None = None
     for m in measurements:
         ts = m.get("renpho_ts")
-        # `if ts` silently skips zero — use `is not None` so renpho_ts=0 still deduplicates
-        if ts is not None and body_measurement_exists(_conn, ts):
+
+        # Explicit COUNT — catches ts=0 and ts=None separately from the exists check.
+        # Measurements without a renpho_ts can't be reliably deduped, so we skip them
+        # entirely (they're likely corrupted/partial Renpho records, not real weigh-ins).
+        if ts is None:
             skipped += 1
             continue
-        insert_body_measurement(
+
+        count = _conn.execute(
+            "SELECT COUNT(*) FROM body_measurements WHERE renpho_ts = ?", (ts,)
+        ).fetchone()[0]
+        if count > 0:
+            skipped += 1
+            continue
+
+        new_id = insert_body_measurement(
             _conn,
             timestamp=m["timestamp"],
             renpho_ts=ts,
@@ -144,11 +179,12 @@ def sync_renpho(days: int = 30, conn: sqlite3.Connection | None = None) -> str:
             protein_pct=m.get("protein_pct"),
             source="renpho",
         )
-        if newest_inserted is None:  # measurements are newest-first from Renpho
+        if new_id and newest_inserted is None:  # measurements are newest-first from Renpho
             newest_inserted = m
-        inserted += 1
+        if new_id:
+            inserted += 1
 
-    # One notification per sync call, only for genuinely new data
+    # One notification per sync call, gated on file-based per-measurement dedup
     if inserted > 0 and newest_inserted is not None:
         _send_weigh_in_notification(_conn, newest_inserted)
 
@@ -161,13 +197,24 @@ def sync_renpho(days: int = 30, conn: sqlite3.Connection | None = None) -> str:
 
 
 def _send_weigh_in_notification(conn: sqlite3.Connection, m: dict) -> None:
+    ts = m.get("renpho_ts")
+    if ts is None:
+        return  # no stable key to dedup on — skip
+
+    ts_key = str(ts)
+    if _read_last_notified() == ts_key:
+        return  # already notified for this exact measurement (survives restarts)
+
     weight = m.get("weight_lbs")
     bf = m.get("body_fat_pct")
     muscle = m.get("muscle_mass_lbs")
     vf = m.get("visceral_fat")
 
+    # Use the measurement right before the one just inserted for the delta
     prev = conn.execute(
-        "SELECT weight_lbs FROM body_measurements ORDER BY timestamp DESC LIMIT 1 OFFSET 1"
+        "SELECT weight_lbs FROM body_measurements "
+        "WHERE renpho_ts != ? ORDER BY timestamp DESC LIMIT 1",
+        (ts,),
     ).fetchone()
     prev_weight = prev[0] if prev else None
 
@@ -188,6 +235,7 @@ def _send_weigh_in_notification(conn: sqlite3.Connection, m: dict) -> None:
         delta = f"\n{arrow} {abs(diff):.1f} lbs since last weigh-in"
 
     notify_send(" | ".join(parts) + delta)
+    _write_last_notified(ts_key)  # write AFTER send so a crash before send doesn't silence it
 
 
 def get_body_comp_trend(days: int = 90, conn: sqlite3.Connection | None = None) -> str:

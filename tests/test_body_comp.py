@@ -17,6 +17,12 @@ from health_mcp.tools.body_comp import (
 )
 
 
+@pytest.fixture(autouse=True)
+def tmp_notified(tmp_path: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Redirect renpho_last_notified.txt to a temp file for test isolation."""
+    monkeypatch.setenv("RENPHO_NOTIFIED_PATH", str(tmp_path / "renpho_last_notified.txt"))
+
+
 @pytest.fixture()
 def conn() -> sqlite3.Connection:
     c = sqlite3.connect(":memory:")
@@ -258,6 +264,49 @@ class TestSyncRenpho:
         assert mock_notify.call_count == 1  # exactly one notification regardless of row count
         msg = mock_notify.call_args[0][0]
         assert "Weigh-in" in msg  # message is for the most recent measurement
+
+    def test_file_based_dedup_suppresses_same_measurement(self, conn: sqlite3.Connection) -> None:
+        """File-based guard: same renpho_ts never notifies twice even across restarts."""
+        m = {
+            "timestamp": "2026-04-19 10:00:00", "renpho_ts": 1776000050,
+            "weight_lbs": 298.5, "body_fat_pct": 42.2, "muscle_mass_lbs": 111.3,
+            "visceral_fat": 22.0,
+        }
+        with patch("health_mcp.data.renpho.fetch_measurements", return_value=[m]):
+            with patch("health_mcp.tools.body_comp.notify_send") as mock_notify:
+                sync_renpho(days=30, conn=conn)   # first call — inserts, notifies, writes file
+            assert mock_notify.call_count == 1
+            mock_notify.reset_mock()
+            # Simulate the measurement being re-fetched (e.g. after server restart)
+            # by removing it from the DB so inserted > 0 again
+            conn.execute("DELETE FROM body_measurements WHERE renpho_ts = 1776000050")
+            conn.commit()
+            with patch("health_mcp.tools.body_comp.notify_send") as mock_notify2:
+                sync_renpho(days=30, conn=conn)   # re-inserts but file guard suppresses
+            mock_notify2.assert_not_called()  # file says we already notified for this ts
+
+    def test_none_renpho_ts_skipped_entirely(self, conn: sqlite3.Connection) -> None:
+        """Measurements with renpho_ts=None are skipped — no insert, no notification."""
+        m = {"timestamp": "2026-04-19 10:00:00", "renpho_ts": None, "weight_lbs": 298.5}
+        with patch("health_mcp.data.renpho.fetch_measurements", return_value=[m]):
+            with patch("health_mcp.tools.body_comp.notify_send") as mock_notify:
+                result = sync_renpho(days=30, conn=conn)
+        mock_notify.assert_not_called()
+        assert "Already in DB (skipped):   1" in result
+        assert conn.execute("SELECT COUNT(*) FROM body_measurements").fetchone()[0] == 0
+
+    def test_five_syncs_in_a_row_notify_exactly_once(self, conn: sqlite3.Connection) -> None:
+        """Calling sync_renpho_tool 5 times produces exactly 1 notification total."""
+        raw = [self._make_raw(1776000060, "2026-04-19 10:00:00", 135.4, 42.2, 37.3)]
+        with patch("health_mcp.data.renpho.RenphoClient") as MockClient:
+            instance = MockClient.return_value
+            instance.get_all_measurements.return_value = raw
+            with patch.dict("os.environ", {"RENPHO_EMAIL": "a@b.com", "RENPHO_PASSWORD": "pw"}):
+                notify_calls = []
+                with patch("health_mcp.tools.body_comp.notify_send", side_effect=lambda msg: notify_calls.append(msg)):
+                    for _ in range(5):
+                        sync_renpho(days=30, conn=conn)
+        assert len(notify_calls) == 1, f"Expected 1 notification, got {len(notify_calls)}"
 
     def test_muscle_mass_lbs_calculated(self, conn: sqlite3.Connection) -> None:
         # 37.3% of 298.5 lbs = 111.3 lbs
