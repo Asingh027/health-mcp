@@ -15,6 +15,7 @@ import sqlite3
 from health_mcp.db import (
     get_connection,
     init_db,
+    insert_body_measurement,
     insert_food,
     insert_grocery_item,
     insert_target,
@@ -296,6 +297,47 @@ def seed_macro_backfill(conn: sqlite3.Connection) -> int:
     return inserted
 
 
+# ---------------------------------------------------------------------------
+# Body composition baseline — Apr 11 2026
+# ---------------------------------------------------------------------------
+
+def seed_body_baseline(conn: sqlite3.Connection) -> bool:
+    """Insert Avneet's Apr 11 2026 baseline body composition measurement.
+
+    Idempotent: skips if a manual_seed row for that date already exists.
+
+    Returns:
+        True if a row was inserted.
+    """
+    existing = conn.execute(
+        "SELECT id FROM body_measurements WHERE source = 'manual_seed' AND date(timestamp) = '2026-04-11'",
+    ).fetchone()
+    if existing:
+        logger.debug("Body baseline already seeded, skipping.")
+        return False
+
+    # weight: 299.4 lbs; muscle_mass_lbs = 37.2% * 299.4 = 111.4 lbs
+    insert_body_measurement(
+        conn,
+        timestamp="2026-04-11 12:00:00",
+        renpho_ts=None,
+        weight_lbs=299.4,
+        body_fat_pct=42.4,
+        muscle_mass_lbs=111.4,
+        visceral_fat=23.0,
+        body_water_pct=41.6,
+        bone_mass_lbs=8.6,
+        bmr=2059.0,
+        metabolic_age=35.0,
+        subcutaneous_fat_pct=None,
+        skeletal_muscle_pct=37.2,
+        protein_pct=None,
+        source="manual_seed",
+    )
+    logger.info("Seeded Apr 11 body composition baseline.")
+    return True
+
+
 def run_seeds(conn: sqlite3.Connection | None = None) -> None:
     """Run all seeds against the production database (or a provided conn)."""
     if conn is None:
@@ -306,6 +348,7 @@ def run_seeds(conn: sqlite3.Connection | None = None) -> None:
     seed_targets(conn)
     seed_grocery_items(conn)
     seed_macro_backfill(conn)
+    seed_body_baseline(conn)
 
 
 if __name__ == "__main__":

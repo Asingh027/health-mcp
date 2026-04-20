@@ -34,6 +34,12 @@ from health_mcp.tools.grocery import (
     remove_grocery_item,
     clear_grocery_list,
 )
+from health_mcp.tools.body_comp import (
+    get_latest_weight,
+    get_weight_history,
+    sync_renpho,
+    get_body_comp_trend,
+)
 
 # ---------------------------------------------------------------------------
 # Logging — write to stderr so stdout stays clean for JSON-RPC
@@ -337,6 +343,58 @@ def clear_grocery_list_tool(checked_only: bool = True) -> str:
                       If False, clear the entire list.
     """
     return clear_grocery_list(checked_only=checked_only)
+
+
+# ---------------------------------------------------------------------------
+# Tools — body composition / Renpho scale
+# ---------------------------------------------------------------------------
+
+
+@mcp.tool()
+def get_latest_weight_tool() -> str:
+    """Return the most recent Renpho body composition measurement.
+
+    Shows weight, body fat %, skeletal muscle %, visceral fat, body water,
+    bone mass, BMR, and metabolic age from the most recent scale reading.
+    Run ``sync_renpho_tool`` first to pull fresh data from the Renpho API.
+    """
+    return get_latest_weight()
+
+
+@mcp.tool()
+def get_weight_history_tool(days: int = 30) -> str:
+    """Return body measurements (weight + body fat + muscle) for the past N days.
+
+    Args:
+        days: Number of days of history to show. Defaults to 30.
+    """
+    return get_weight_history(days=days)
+
+
+@mcp.tool()
+def sync_renpho_tool(days: int = 30) -> str:
+    """Pull body measurements from the Renpho API and save new ones to the database.
+
+    Requires RENPHO_EMAIL and RENPHO_PASSWORD to be set in the MCP server env.
+    Skips measurements already in the database (idempotent).
+
+    Args:
+        days: How many days back to fetch from Renpho. Defaults to 30.
+    """
+    return sync_renpho(days=days)
+
+
+@mcp.tool()
+def get_body_comp_trend_tool(days: int = 90) -> str:
+    """Return weight, body fat %, and muscle mass trends over the past N days.
+
+    Shows first vs latest measurement delta with [up]/[dn]/[--] indicators.
+    Higher is better for muscle/water; lower is better for weight/fat/visceral.
+
+    Args:
+        days: How many days back to look. Defaults to 90.
+    """
+    return get_body_comp_trend(days=days)
 
 
 # ---------------------------------------------------------------------------

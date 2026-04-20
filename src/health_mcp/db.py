@@ -108,6 +108,24 @@ CREATE TABLE IF NOT EXISTS grocery_items (
     checked_at TEXT
 );
 
+CREATE TABLE IF NOT EXISTS body_measurements (
+    id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+    timestamp            TEXT    NOT NULL,
+    renpho_ts            INTEGER,
+    weight_lbs           REAL,
+    body_fat_pct         REAL,
+    muscle_mass_lbs      REAL,
+    visceral_fat         REAL,
+    body_water_pct       REAL,
+    bone_mass_lbs        REAL,
+    bmr                  REAL,
+    metabolic_age        REAL,
+    subcutaneous_fat_pct REAL,
+    skeletal_muscle_pct  REAL,
+    protein_pct          REAL,
+    source               TEXT    DEFAULT 'renpho',
+    created_at           TEXT    NOT NULL DEFAULT (datetime('now'))
+);
 """
 
 
@@ -407,3 +425,72 @@ def clear_grocery_items(conn: sqlite3.Connection, checked_only: bool = True) -> 
         conn.execute("DELETE FROM grocery_items")
     conn.commit()
     return count
+
+
+# ---------------------------------------------------------------------------
+# Body measurements helpers
+# ---------------------------------------------------------------------------
+
+def insert_body_measurement(
+    conn: sqlite3.Connection,
+    *,
+    timestamp: str,
+    renpho_ts: int | None = None,
+    weight_lbs: float | None = None,
+    body_fat_pct: float | None = None,
+    muscle_mass_lbs: float | None = None,
+    visceral_fat: float | None = None,
+    body_water_pct: float | None = None,
+    bone_mass_lbs: float | None = None,
+    bmr: float | None = None,
+    metabolic_age: float | None = None,
+    subcutaneous_fat_pct: float | None = None,
+    skeletal_muscle_pct: float | None = None,
+    protein_pct: float | None = None,
+    source: str = "renpho",
+) -> int:
+    """Insert a body measurement row and return its new id."""
+    cur = conn.execute(
+        """
+        INSERT INTO body_measurements
+            (timestamp, renpho_ts, weight_lbs, body_fat_pct, muscle_mass_lbs,
+             visceral_fat, body_water_pct, bone_mass_lbs, bmr, metabolic_age,
+             subcutaneous_fat_pct, skeletal_muscle_pct, protein_pct, source)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (timestamp, renpho_ts, weight_lbs, body_fat_pct, muscle_mass_lbs,
+         visceral_fat, body_water_pct, bone_mass_lbs, bmr, metabolic_age,
+         subcutaneous_fat_pct, skeletal_muscle_pct, protein_pct, source),
+    )
+    conn.commit()
+    return cur.lastrowid  # type: ignore[return-value]
+
+
+def body_measurement_exists(conn: sqlite3.Connection, renpho_ts: int) -> bool:
+    """Return True if a measurement with this Renpho Unix timestamp already exists."""
+    row = conn.execute(
+        "SELECT id FROM body_measurements WHERE renpho_ts = ?", (renpho_ts,)
+    ).fetchone()
+    return row is not None
+
+
+def get_latest_body_measurement(conn: sqlite3.Connection) -> dict[str, Any] | None:
+    """Return the most recent body measurement row."""
+    row = fetchone(conn, "SELECT * FROM body_measurements ORDER BY timestamp DESC, id DESC LIMIT 1")
+    return row_to_dict(row)
+
+
+def get_body_measurements_for_range(
+    conn: sqlite3.Connection, days: int = 30
+) -> list[dict[str, Any]]:
+    """Return body measurements for the past *days* days, newest first."""
+    rows = fetchall(
+        conn,
+        """
+        SELECT * FROM body_measurements
+        WHERE date(timestamp) >= date('now', ? || ' days')
+        ORDER BY timestamp DESC
+        """,
+        (f"-{days}",),
+    )
+    return rows_to_dicts(rows)
