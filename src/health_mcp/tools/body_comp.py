@@ -11,6 +11,13 @@ Reads from the ``body_measurements`` table and syncs from the Renpho API.
 from __future__ import annotations
 
 import sqlite3
+from typing import Any
+
+try:
+    from notify import send as notify_send
+except ImportError:
+    def notify_send(*a: Any, **kw: Any) -> None:  # type: ignore[misc]
+        pass
 
 from health_mcp.db import (
     body_measurement_exists,
@@ -113,6 +120,7 @@ def sync_renpho(days: int = 30, conn: sqlite3.Connection | None = None) -> str:
 
     inserted = 0
     skipped = 0
+    newest_inserted: dict | None = None
     for m in measurements:
         ts = m.get("renpho_ts")
         if ts and body_measurement_exists(_conn, ts):
@@ -135,7 +143,12 @@ def sync_renpho(days: int = 30, conn: sqlite3.Connection | None = None) -> str:
             protein_pct=m.get("protein_pct"),
             source="renpho",
         )
+        if newest_inserted is None:  # measurements are newest-first
+            newest_inserted = m
         inserted += 1
+
+    if inserted > 0 and newest_inserted is not None:
+        _send_weigh_in_notification(_conn, newest_inserted)
 
     return (
         f"Renpho sync complete (past {days} days).\n"
@@ -143,6 +156,36 @@ def sync_renpho(days: int = 30, conn: sqlite3.Connection | None = None) -> str:
         f"  Already in DB (skipped):   {skipped}\n"
         f"  Total fetched from API:    {inserted + skipped}"
     )
+
+
+def _send_weigh_in_notification(conn: sqlite3.Connection, m: dict) -> None:
+    weight = m.get("weight_lbs")
+    bf = m.get("body_fat_pct")
+    muscle = m.get("muscle_mass_lbs")
+    vf = m.get("visceral_fat")
+
+    prev = conn.execute(
+        "SELECT weight_lbs FROM body_measurements ORDER BY timestamp DESC LIMIT 1 OFFSET 1"
+    ).fetchone()
+    prev_weight = prev[0] if prev else None
+
+    parts: list[str] = []
+    if weight is not None:
+        parts.append(f"⚖️ <b>Weigh-in</b> {weight:.1f} lbs")
+    if bf is not None:
+        parts.append(f"BF: {bf:.1f}%")
+    if muscle is not None:
+        parts.append(f"Muscle: {muscle:.1f} lbs")
+    if vf is not None:
+        parts.append(f"VF: {vf:.0f}")
+
+    delta = ""
+    if prev_weight is not None and weight is not None:
+        diff = weight - prev_weight
+        arrow = "📉" if diff < 0 else "📈"
+        delta = f"\n{arrow} {abs(diff):.1f} lbs since last weigh-in"
+
+    notify_send(" | ".join(parts) + delta)
 
 
 def get_body_comp_trend(days: int = 90, conn: sqlite3.Connection | None = None) -> str:

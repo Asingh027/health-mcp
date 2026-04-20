@@ -86,6 +86,18 @@ def _bootstrap() -> None:
 
 _bootstrap()
 
+
+def _start_hevy_poller() -> None:
+    """Start the Hevy workout poller as a background daemon thread."""
+    import threading
+    from health_mcp.hevy_poller import start_poller
+    t = threading.Thread(target=start_poller, daemon=True, name="hevy-poller")
+    t.start()
+    logger.info("Hevy workout poller started (15-min interval).")
+
+
+_start_hevy_poller()
+
 # ---------------------------------------------------------------------------
 # Tools — food logging
 # ---------------------------------------------------------------------------

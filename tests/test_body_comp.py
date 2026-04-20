@@ -177,6 +177,43 @@ class TestSyncRenpho:
                 result = sync_renpho(days=30, conn=conn)
         assert "Renpho API error" in result
 
+    def test_notification_sent_on_new_measurement(self, conn: sqlite3.Connection) -> None:
+        raw = [self._make_raw(1776000010, "2026-04-19 10:00:00", 135.4, 42.2, 37.3)]
+        with patch("health_mcp.data.renpho.RenphoClient") as MockClient:
+            instance = MockClient.return_value
+            instance.get_all_measurements.return_value = raw
+            with patch.dict("os.environ", {"RENPHO_EMAIL": "a@b.com", "RENPHO_PASSWORD": "pw"}):
+                with patch("health_mcp.tools.body_comp.notify_send") as mock_notify:
+                    sync_renpho(days=30, conn=conn)
+        mock_notify.assert_called_once()
+        msg = mock_notify.call_args[0][0]
+        assert "Weigh-in" in msg
+        assert "298." in msg  # weight in lbs
+        assert "BF:" in msg
+
+    def test_notification_not_sent_when_all_skipped(self, conn: sqlite3.Connection) -> None:
+        _insert(conn, "2026-04-19 10:00:00", 298.5, renpho_ts=1776000011)
+        raw = [self._make_raw(1776000011, "2026-04-19 10:00:00", 135.4, 42.2, 37.3)]
+        with patch("health_mcp.data.renpho.RenphoClient") as MockClient:
+            instance = MockClient.return_value
+            instance.get_all_measurements.return_value = raw
+            with patch.dict("os.environ", {"RENPHO_EMAIL": "a@b.com", "RENPHO_PASSWORD": "pw"}):
+                with patch("health_mcp.tools.body_comp.notify_send") as mock_notify:
+                    sync_renpho(days=30, conn=conn)
+        mock_notify.assert_not_called()
+
+    def test_notification_includes_delta_when_prev_exists(self, conn: sqlite3.Connection) -> None:
+        _insert(conn, "2026-04-18 08:00:00", 300.0, renpho_ts=1775900000)
+        raw = [self._make_raw(1776000012, "2026-04-19 10:00:00", 135.4, 42.2, 37.3)]
+        with patch("health_mcp.data.renpho.RenphoClient") as MockClient:
+            instance = MockClient.return_value
+            instance.get_all_measurements.return_value = raw
+            with patch.dict("os.environ", {"RENPHO_EMAIL": "a@b.com", "RENPHO_PASSWORD": "pw"}):
+                with patch("health_mcp.tools.body_comp.notify_send") as mock_notify:
+                    sync_renpho(days=30, conn=conn)
+        msg = mock_notify.call_args[0][0]
+        assert "lbs since last weigh-in" in msg
+
     def test_muscle_mass_lbs_calculated(self, conn: sqlite3.Connection) -> None:
         # 37.3% of 298.5 lbs = 111.3 lbs
         raw = [self._make_raw(1776000002, "2026-04-19 10:00:00", 135.4, 42.2, 37.3)]
