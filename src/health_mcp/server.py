@@ -40,6 +40,11 @@ from health_mcp.tools.body_comp import (
     sync_renpho,
     get_body_comp_trend,
 )
+from health_mcp.tools.notifications import (
+    send_daily_macro_summary,
+    send_grocery_list_telegram,
+    send_weekly_body_comp,
+)
 
 # ---------------------------------------------------------------------------
 # Logging — write to stderr so stdout stays clean for JSON-RPC
@@ -58,13 +63,19 @@ logger = logging.getLogger("health_mcp")
 
 mcp = FastMCP(
     "health-mcp",
-    instructions=(
-        "Personal health and macro tracking server for Avneet. "
-        "Use the tools here to log food, query daily macros, manage the known-foods "
-        "database, update targets, import Lose It CSV exports, and manage the grocery list. "
-        "Portfolio and position tracking has moved to trading-mcp. "
-        "This server pairs with the Hevy MCP server for cross-domain health + workout queries."
-    ),
+    instructions="""You are a health and nutrition assistant for Avneet.
+
+IMPORTANT: When the user mentions eating food, a meal, or a snack — ALWAYS call log_food_entry or log_known_food_entry to record it in the database IN ADDITION to responding conversationally. Do not just discuss the macros — log them. Every food mention should result in a tool call.
+
+Known staples (use log_known_food_entry for these): HCCB, Breakfast Burrito, Butter Chicken Burrito, Korean BBQ Wraps, GreenLane bowls, Fresh Kitchen #6, Zukku salmon avo roll, Fairlie Core Power.
+
+For unknown foods, use log_food_entry with your best estimate of the description.
+
+When the user asks about macros, targets, or progress, use get_today_summary, get_weekly_rollup, or show_targets.
+
+When the user asks about their grocery list, use get_grocery_list_tool.
+
+When the user asks about weight or body composition, use get_latest_weight_tool or get_body_comp_trend_tool.""",
     host=os.environ.get("MCP_HOST", "127.0.0.1"),
     port=int(os.environ.get("MCP_PORT", "8001")),
 )
@@ -407,6 +418,42 @@ def get_body_comp_trend_tool(days: int = 90) -> str:
         days: How many days back to look. Defaults to 90.
     """
     return get_body_comp_trend(days=days)
+
+
+# ---------------------------------------------------------------------------
+# Tools — Telegram notifications
+# ---------------------------------------------------------------------------
+
+
+@mcp.tool()
+def send_daily_macro_summary_tool() -> str:
+    """Push today's macro totals vs targets to Telegram and return the summary.
+
+    Sends calories (with over/under status), protein (with over/under status),
+    and meal count for the current day.
+    """
+    return send_daily_macro_summary()
+
+
+@mcp.tool()
+def send_grocery_list_telegram_tool() -> str:
+    """Push the current grocery list to Telegram, grouped by category.
+
+    Only includes unchecked items. Use this when the user says 'send me my
+    grocery list' so it appears directly on their phone.
+    """
+    return send_grocery_list_telegram()
+
+
+@mcp.tool()
+def send_weekly_body_comp_tool() -> str:
+    """Push this week's vs last week's body comp comparison to Telegram.
+
+    Compares the most recent measurement in the past 7 days against the most
+    recent in the prior 7-day window, showing deltas for weight, BF%, muscle,
+    and visceral fat.
+    """
+    return send_weekly_body_comp()
 
 
 # ---------------------------------------------------------------------------
