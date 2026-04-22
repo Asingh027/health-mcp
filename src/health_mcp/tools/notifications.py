@@ -5,7 +5,7 @@ from __future__ import annotations
 import sqlite3
 from datetime import datetime, timedelta
 
-from health_mcp.db import get_connection, get_current_targets, init_db
+from health_mcp.db import get_connection, get_current_targets, get_water_today, init_db
 
 try:
     from health_mcp.notify_utils import send as notify_send
@@ -37,17 +37,22 @@ def send_daily_macro_summary(conn: sqlite3.Connection | None = None) -> str:
     targets = get_current_targets(_conn) or {}
     kcal_target = targets.get("kcal_target") or 2200
     protein_target = targets.get("protein_target") or 220
+    water_target_oz = (targets.get("water_gallons_target") or 1.5) * 128.0
 
     kcal_pct = total_kcal / kcal_target * 100 if kcal_target else 0
     protein_pct = total_protein / protein_target * 100 if protein_target else 0
+    total_water_oz = get_water_today(_conn)
+    water_pct = min(100, total_water_oz / water_target_oz * 100) if water_target_oz else 0
 
     kcal_status = "✅" if total_kcal <= kcal_target else "⚠️ OVER"
     protein_status = "✅" if total_protein >= protein_target else "⚠️ SHORT"
+    water_status = "✅" if total_water_oz >= water_target_oz else f"({water_target_oz - total_water_oz:.0f} oz to go)"
 
     msg = (
         f"🍽️ <b>Daily Macros — {today}</b>\n"
         f"Calories: {total_kcal:,.0f} / {kcal_target:,.0f} ({kcal_pct:.0f}%) {kcal_status}\n"
         f"Protein: {total_protein:.0f}g / {protein_target:.0f}g ({protein_pct:.0f}%) {protein_status}\n"
+        f"💧 Water: {total_water_oz:.0f} / {water_target_oz:.0f} oz ({water_pct:.0f}%) {water_status}\n"
         f"Meals logged: {meal_count}"
     )
     notify_send(msg)

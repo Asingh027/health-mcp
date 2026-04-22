@@ -45,6 +45,11 @@ from health_mcp.tools.notifications import (
     send_grocery_list_telegram,
     send_weekly_body_comp,
 )
+from health_mcp.tools.water import (
+    log_water_tool,
+    get_water_today_tool,
+    get_water_history_tool,
+)
 
 # ---------------------------------------------------------------------------
 # Logging — write to stderr so stdout stays clean for JSON-RPC
@@ -108,6 +113,15 @@ def _start_hevy_poller() -> None:
 
 
 _start_hevy_poller()
+
+
+def _start_telegram_listener() -> None:
+    """Start the Telegram command listener as a background daemon thread."""
+    from health_mcp.telegram_commands import start_telegram_listener
+    start_telegram_listener()
+
+
+_start_telegram_listener()
 
 # ---------------------------------------------------------------------------
 # Tools — food logging
@@ -418,6 +432,37 @@ def get_body_comp_trend_tool(days: int = 90) -> str:
         days: How many days back to look. Defaults to 90.
     """
     return get_body_comp_trend(days=days)
+
+
+# ---------------------------------------------------------------------------
+# Tools — water tracking
+# ---------------------------------------------------------------------------
+
+
+@mcp.tool()
+def log_water(amount_oz: float = 32.0) -> str:
+    """Log water intake and return today's running total vs target.
+
+    Args:
+        amount_oz: Ounces of water to log. Defaults to 32 oz (one large glass).
+    """
+    return log_water_tool(amount_oz=amount_oz)
+
+
+@mcp.tool()
+def get_water_today() -> str:
+    """Return today's total water intake vs the daily target."""
+    return get_water_today_tool()
+
+
+@mcp.tool()
+def get_water_history(days: int = 7) -> str:
+    """Return per-day water intake totals for the past N days.
+
+    Args:
+        days: Number of days of history to show. Defaults to 7.
+    """
+    return get_water_history_tool(days=days)
 
 
 # ---------------------------------------------------------------------------

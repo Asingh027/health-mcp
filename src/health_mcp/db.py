@@ -108,6 +108,12 @@ CREATE TABLE IF NOT EXISTS grocery_items (
     checked_at TEXT
 );
 
+CREATE TABLE IF NOT EXISTS water_log (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    timestamp TEXT    NOT NULL DEFAULT (datetime('now')),
+    amount_oz REAL    NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS body_measurements (
     id                   INTEGER PRIMARY KEY AUTOINCREMENT,
     timestamp            TEXT    NOT NULL,
@@ -490,6 +496,55 @@ def get_body_measurements_for_range(
         SELECT * FROM body_measurements
         WHERE date(timestamp) >= date('now', ? || ' days')
         ORDER BY timestamp DESC
+        """,
+        (f"-{days}",),
+    )
+    return rows_to_dicts(rows)
+
+
+# ---------------------------------------------------------------------------
+# Water log helpers
+# ---------------------------------------------------------------------------
+
+def insert_water(
+    conn: sqlite3.Connection,
+    *,
+    amount_oz: float,
+    timestamp: str | None = None,
+) -> int:
+    """Insert a water log entry and return its new id."""
+    if timestamp:
+        cur = conn.execute(
+            "INSERT INTO water_log (timestamp, amount_oz) VALUES (?, ?)",
+            (timestamp, amount_oz),
+        )
+    else:
+        cur = conn.execute(
+            "INSERT INTO water_log (amount_oz) VALUES (?)",
+            (amount_oz,),
+        )
+    conn.commit()
+    return cur.lastrowid  # type: ignore[return-value]
+
+
+def get_water_today(conn: sqlite3.Connection) -> float:
+    """Return total oz of water logged today (local date)."""
+    row = conn.execute(
+        "SELECT COALESCE(SUM(amount_oz), 0) FROM water_log WHERE date(timestamp) = date('now')"
+    ).fetchone()
+    return float(row[0]) if row else 0.0
+
+
+def get_water_history(conn: sqlite3.Connection, days: int = 7) -> list[dict[str, Any]]:
+    """Return per-day water totals for the past *days* days, newest first."""
+    rows = fetchall(
+        conn,
+        """
+        SELECT date(timestamp) AS day, COALESCE(SUM(amount_oz), 0) AS total_oz, COUNT(*) AS entries
+        FROM water_log
+        WHERE date(timestamp) >= date('now', ? || ' days')
+        GROUP BY date(timestamp)
+        ORDER BY day DESC
         """,
         (f"-{days}",),
     )
