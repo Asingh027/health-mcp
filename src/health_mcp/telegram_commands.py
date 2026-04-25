@@ -138,6 +138,48 @@ def _cmd_grocery(chat_id: int) -> None:
         _send_reply(chat_id, "❌ Failed to send grocery list.")
 
 
+_MOMENTUM_HEADERS = {
+    "APCA-API-KEY-ID": "REDACTED_ALPACA_PAPER_KEY_1",
+    "APCA-API-SECRET-KEY": "REDACTED_ALPACA_PAPER_SECRET_1",
+}
+_ALPACA_BASE = "https://paper-api.alpaca.markets/v2"
+
+
+def _cmd_closeall(chat_id: int) -> None:
+    import requests as req
+    try:
+        resp = req.get(f"{_ALPACA_BASE}/positions", headers=_MOMENTUM_HEADERS, timeout=10)
+        resp.raise_for_status()
+        positions = resp.json()
+    except Exception as exc:
+        _send_reply(chat_id, f"❌ Failed to fetch positions: {exc}")
+        return
+
+    if not positions:
+        _send_reply(chat_id, "📭 No open positions to close.")
+        return
+
+    lines = ["🚨 <b>CLOSE ALL POSITIONS?</b>\n"]
+    for p in positions:
+        pnl = float(p.get("unrealized_plpc", 0)) * 100
+        lines.append(f"  {p['symbol']} {p['qty']} sh | P&amp;L: {pnl:+.1f}%")
+    lines.append("\nSend /confirmclose to execute.")
+    _send_reply(chat_id, "\n".join(lines))
+
+
+def _cmd_confirmclose(chat_id: int) -> None:
+    import requests as req
+    try:
+        r = req.delete(f"{_ALPACA_BASE}/positions", headers=_MOMENTUM_HEADERS, timeout=10)
+        if r.ok:
+            msg = "✅ <b>ALL POSITIONS CLOSED</b>\nMarket orders submitted for all holdings."
+        else:
+            msg = f"❌ <b>CLOSE FAILED</b>\n{r.status_code}: {r.text[:200]}"
+    except Exception as exc:
+        msg = f"❌ Exception during close: {exc}"
+    _send_reply(chat_id, msg)
+
+
 # ---------------------------------------------------------------------------
 # Update dispatcher
 # ---------------------------------------------------------------------------
@@ -165,6 +207,10 @@ def _handle_update(update: dict) -> None:
         _cmd_status(chat_id)
     elif cmd == "/grocery":
         _cmd_grocery(chat_id)
+    elif cmd == "/closeall":
+        _cmd_closeall(chat_id)
+    elif cmd == "/confirmclose":
+        _cmd_confirmclose(chat_id)
 
 
 # ---------------------------------------------------------------------------
