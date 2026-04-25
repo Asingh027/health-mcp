@@ -1,8 +1,8 @@
 services:
   trader:
     build:
-      context: ../trader
-      dockerfile: Dockerfile
+      context: ..
+      dockerfile: trader/Dockerfile
     container_name: trader
     restart: always
     init: true
@@ -13,6 +13,7 @@ services:
       - ALPACA_ENV_PATH=/data/alpaca.env
       - TRADER_DB_PATH=/data/trader.db
       - REPORTS_DIR=/data/daily_reports
+      - TRAILING_SMA_DAYS=10
 
   dashboard-web:
     image: nginx:alpine
