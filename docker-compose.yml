@@ -14,6 +14,7 @@ services:
       - TRADER_DB_PATH=/data/trader.db
       - REPORTS_DIR=/data/daily_reports
       - TRAILING_SMA_DAYS=10
+      - ALPACA_LIVE_ENV_PATH=/data/alpaca_live.env
 
   dashboard-web:
     image: nginx:alpine

@@ -144,6 +144,12 @@ _MOMENTUM_HEADERS = {
 }
 _ALPACA_BASE = "https://paper-api.alpaca.markets/v2"
 
+_LIVE_HEADERS = {
+    "APCA-API-KEY-ID": "REDACTED_ALPACA_LIVE_KEY",
+    "APCA-API-SECRET-KEY": "REDACTED_ALPACA_LIVE_SECRET",
+}
+_ALPACA_LIVE_BASE = "https://api.alpaca.markets/v2"
+
 
 def _cmd_closeall(chat_id: int) -> None:
     import requests as req
@@ -180,6 +186,41 @@ def _cmd_confirmclose(chat_id: int) -> None:
     _send_reply(chat_id, msg)
 
 
+def _cmd_closealllive(chat_id: int) -> None:
+    import requests as req
+    try:
+        resp = req.get(f"{_ALPACA_LIVE_BASE}/positions", headers=_LIVE_HEADERS, timeout=10)
+        resp.raise_for_status()
+        positions = resp.json()
+    except Exception as exc:
+        _send_reply(chat_id, f"❌ Failed to fetch live positions: {exc}")
+        return
+
+    if not positions:
+        _send_reply(chat_id, "📭 No open live positions to close.")
+        return
+
+    lines = ["🚨 <b>CLOSE ALL LIVE POSITIONS?</b>\n"]
+    for p in positions:
+        pnl = float(p.get("unrealized_plpc", 0)) * 100
+        lines.append(f"  {p['symbol']} {p['qty']} sh | P&amp;L: {pnl:+.1f}%")
+    lines.append("\nSend /confirmliveclose to execute.")
+    _send_reply(chat_id, "\n".join(lines))
+
+
+def _cmd_confirmliveclose(chat_id: int) -> None:
+    import requests as req
+    try:
+        r = req.delete(f"{_ALPACA_LIVE_BASE}/positions", headers=_LIVE_HEADERS, timeout=10)
+        if r.ok:
+            msg = "✅ <b>ALL LIVE POSITIONS CLOSED</b>\nMarket orders submitted for all holdings."
+        else:
+            msg = f"❌ <b>LIVE CLOSE FAILED</b>\n{r.status_code}: {r.text[:200]}"
+    except Exception as exc:
+        msg = f"❌ Exception during live close: {exc}"
+    _send_reply(chat_id, msg)
+
+
 # ---------------------------------------------------------------------------
 # Update dispatcher
 # ---------------------------------------------------------------------------
@@ -211,6 +252,10 @@ def _handle_update(update: dict) -> None:
         _cmd_closeall(chat_id)
     elif cmd == "/confirmclose":
         _cmd_confirmclose(chat_id)
+    elif cmd == "/closealllive":
+        _cmd_closealllive(chat_id)
+    elif cmd == "/confirmliveclose":
+        _cmd_confirmliveclose(chat_id)
 
 
 # ---------------------------------------------------------------------------
