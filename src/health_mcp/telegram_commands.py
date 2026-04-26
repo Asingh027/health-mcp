@@ -19,10 +19,8 @@ from datetime import datetime
 
 logger = logging.getLogger("health_mcp.telegram_commands")
 
-BOT_TOKEN: str = os.environ.get(
-    "TELEGRAM_BOT_TOKEN", "REDACTED_TELEGRAM_BOT_TOKEN"
-)
-CHAT_ID: int = int(os.environ.get("TELEGRAM_CHAT_ID", "REDACTED_TELEGRAM_CHAT_ID"))
+BOT_TOKEN: str = os.environ["TELEGRAM_BOT_TOKEN"]
+CHAT_ID: int = int(os.environ["TELEGRAM_CHAT_ID"])
 
 _WATER_TARGET_OZ: float = 192.0  # 1.5 gallons
 _WATER_DEFAULT_OZ: float = 32.0
@@ -139,14 +137,14 @@ def _cmd_grocery(chat_id: int) -> None:
 
 
 _MOMENTUM_HEADERS = {
-    "APCA-API-KEY-ID": "REDACTED_ALPACA_PAPER_KEY_1",
-    "APCA-API-SECRET-KEY": "REDACTED_ALPACA_PAPER_SECRET_1",
+    "APCA-API-KEY-ID": os.environ.get("ALPACA_PAPER_KEY_1", ""),
+    "APCA-API-SECRET-KEY": os.environ.get("ALPACA_PAPER_SECRET_1", ""),
 }
 _ALPACA_BASE = "https://paper-api.alpaca.markets/v2"
 
 _LIVE_HEADERS = {
-    "APCA-API-KEY-ID": "REDACTED_ALPACA_LIVE_KEY",
-    "APCA-API-SECRET-KEY": "REDACTED_ALPACA_LIVE_SECRET",
+    "APCA-API-KEY-ID": os.environ.get("ALPACA_LIVE_KEY", ""),
+    "APCA-API-SECRET-KEY": os.environ.get("ALPACA_LIVE_SECRET", ""),
 }
 _ALPACA_LIVE_BASE = "https://api.alpaca.markets/v2"
 

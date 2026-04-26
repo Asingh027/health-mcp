@@ -16,9 +16,14 @@ $logFile = Join-Path $logDir ("macro_summary_" + (Get-Date -Format "yyyyMMdd") +
 
 Start-Transcript -Path $logFile -Append -NoClobber:$false
 
-$env:HEALTH_DB_PATH      = "C:\Users\Avneet\Documents\Health Helper\health.db"
-$env:TELEGRAM_BOT_TOKEN  = "REDACTED_TELEGRAM_BOT_TOKEN"
-$env:TELEGRAM_CHAT_ID    = "REDACTED_TELEGRAM_CHAT_ID"
+$env:HEALTH_DB_PATH = "C:\Users\Avneet\Documents\Health Helper\health.db"
+
+# Telegram credentials live in a gitignored secrets file (must set $env:TELEGRAM_BOT_TOKEN, $env:TELEGRAM_CHAT_ID).
+$secretsFile = "C:\Users\Avneet\Documents\Health Helper\telegram_secrets.ps1"
+if (-not (Test-Path $secretsFile)) {
+    throw "Telegram secrets file not found: $secretsFile"
+}
+. $secretsFile
 
 Set-Location $repo
 

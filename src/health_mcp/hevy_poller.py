@@ -245,7 +245,10 @@ def _poll_once(state: dict) -> None:
         logger.error("requests not installed — Hevy poller disabled")
         return
 
-    api_key = os.environ.get("HEVY_API_KEY", "REDACTED_HEVY_API_KEY")
+    api_key = os.environ.get("HEVY_API_KEY", "")
+    if not api_key:
+        logger.error("HEVY_API_KEY not set — Hevy poller disabled")
+        return
     try:
         resp = requests.get(
             "https://api.hevyapp.com/v1/workouts",
